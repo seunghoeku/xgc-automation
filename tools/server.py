@@ -294,10 +294,14 @@ def plan_job(
     gpus_per_node: int | None = None,
     account: str | None = None,
     partition: str | None = None,
+    qos: str | None = None,
+    constraint: str | None = None,
     hello_world: bool = False,
     daos: bool = False,
     spare_nodes: int = 0,
     depend_on: str | None = None,
+    xgc_args: str | None = None,
+    exclude_nodes: str | None = None,
 ) -> dict[str, Any]:
     """Render a job script and estimate its cost WITHOUT submitting anything.
 
@@ -317,6 +321,10 @@ def plan_job(
             the allocation and the cost estimate grow by ``spare_nodes``.
         depend_on: scheduler job id to wait for (afterany). Use it to chain a
             restart behind the job currently running in the same directory.
+        qos, constraint: Slurm QOS and node constraint (e.g. ``gpu``).
+        xgc_args: extra command-line arguments appended to the executable,
+            e.g. ``-max_walltime 1400``. Pass the same value to submit_job.
+        exclude_nodes: Slurm hostlist the job must not use.
     Unspecified resources fall back to the machine's defaults.
     """
     plan = hr.prepare_submission(
@@ -330,10 +338,14 @@ def plan_job(
         gpus_per_node=gpus_per_node,
         account=account,
         partition=partition,
+        qos=qos,
+        constraint=constraint,
         hello_world=hello_world,
         daos=daos,
         spare_nodes=spare_nodes,
         depend_on=depend_on,
+        xgc_args=xgc_args,
+        exclude_nodes=exclude_nodes,
     )
     return plan.to_dict()
 
@@ -1099,11 +1111,15 @@ def submit_job(
     gpus_per_node: int | None = None,
     account: str | None = None,
     partition: str | None = None,
+    qos: str | None = None,
+    constraint: str | None = None,
     hello_world: bool = False,
     skip_dryrun: bool | None = None,
     daos: bool = False,
     spare_nodes: int = 0,
     depend_on: str | None = None,
+    xgc_args: str | None = None,
+    exclude_nodes: str | None = None,
 ) -> dict[str, Any]:
     """Submit a job to the scheduler. Requires explicit human confirmation.
 
@@ -1131,6 +1147,13 @@ def submit_job(
 
     ``depend_on`` chains this job behind another job id (afterany), which is
     how a restart follows the job still running in the same case directory.
+
+    ``xgc_args`` is appended to the executable on the launch line, e.g.
+    ``-max_walltime 1400`` so XGC checkpoints and exits before the scheduler
+    kill; it is recorded as ``resources.xgc_args`` in the provenance.
+    ``qos`` and ``constraint`` set the Slurm QOS and node constraint;
+    ``exclude_nodes`` is a Slurm hostlist the job must not use. Pass the same
+    values that were given to plan_job.
     """
     return hr.submit(
         machine,
@@ -1150,10 +1173,14 @@ def submit_job(
         gpus_per_node=gpus_per_node,
         account=account,
         partition=partition,
+        qos=qos,
+        constraint=constraint,
         hello_world=hello_world,
         daos=daos,
         spare_nodes=spare_nodes,
         depend_on=depend_on,
+        xgc_args=xgc_args,
+        exclude_nodes=exclude_nodes,
     )
 
 
