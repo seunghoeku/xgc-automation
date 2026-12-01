@@ -197,8 +197,8 @@ xgc-sim mesh generate k031509_8780 --base <existing mesh of the same device> \
 `inter_curve_spacing_file`, `intra_curve_spacing_file`,
 `inter_curve_spacing_private_file`, `eq_tempi_file`. Anything else (an output
 name, `eqdskFile`) is refused; the equilibrium goes through `--equilibrium`.
-Do not also `--set` the same key: an explicit `--set` wins, and the file
-would then not be the one named in `xgc_mesh_in`. As with every plan, nothing
+A file given this way wins over a `--set` of the same key, so `xgc_mesh_in`
+always names the file that is staged. As with every plan, nothing
 is copied or written until `--confirm`: the plan lists each input with where
 it will come from (`new equilibrium`, `catalog copy`), so check that list
 before confirming. A path that is not a file is an error at plan time.

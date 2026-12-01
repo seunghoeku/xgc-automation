@@ -396,6 +396,12 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual((item["from"], item["local"]), ("catalog copy", str(wall.resolve())))
         meshes.start_generation(plan, confirm=True, meshes_dir=self.meshes_dir, remote=self.remote)
         self.assertEqual((self.meshes_dir / "t_wall" / "lim_new.txt").read_text(), wall.read_text())
+        # the file wins over an override of the same key
+        plan = meshes.plan_generation("t_wall2", base="tcv69271_nphi240_nt_jul_20_2026", machine="flux",
+                                      overrides={"limiterFile": "other.txt", "num_phi_planes": "8"},
+                                      files={"limiterFile": wall}, meshes_dir=self.meshes_dir)
+        params = meshes.parse_mesh_in(plan["xgc_mesh_in"])
+        self.assertEqual((params["limiterFile"], params["num_phi_planes"]), ("lim_new.txt", "8"))
         with self.assertRaisesRegex(meshes.MeshIndexError, "not a small-input key"):
             meshes.plan_generation("t_bad", base="tcv69271_nphi240_nt_jul_20_2026", machine="flux",
                                    files={"nodeFile": wall}, meshes_dir=self.meshes_dir)

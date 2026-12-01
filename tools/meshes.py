@@ -1015,11 +1015,12 @@ def plan_generation(
     forced = {"nodeFile": f"{mesh_id}.node", "elmFile": f"{mesh_id}.ele", "addinfoflxFile": f"{mesh_id}.flx.aif"}
     if settings["tomms"].get("license"):
         forced["SimLic"] = str(settings["tomms"]["license"])
+    given: dict[str, str] = {}   # keys set by --equilibrium / --file
     eq_path = Path(equilibrium).expanduser().resolve() if equilibrium else None
     if eq_path is not None:
         if not eq_path.is_file():
             raise MeshIndexError(f"equilibrium {eq_path} is not a file")
-        forced[EQUILIBRIUM_KEY] = eq_path.name
+        given[EQUILIBRIUM_KEY] = eq_path.name
     local_files: dict[str, Path] = {}
     for key, path in (files or {}).items():
         if key not in FILE_KEYS:
@@ -1027,9 +1028,11 @@ def plan_generation(
         fp = Path(path).expanduser().resolve()
         if not fp.is_file():
             raise MeshIndexError(f"{key}: {fp} is not a file")
-        forced[key] = fp.name
+        given[key] = fp.name
         local_files[fp.name] = fp
-    merged: dict[str, str | None] = {**forced, **dict(overrides or {})}
+    # A file handed in by path wins over an override of the same key: the
+    # recipe must name the file that is actually staged.
+    merged: dict[str, str | None] = {**forced, **dict(overrides or {}), **given}
     text = render_mesh_in(base_text, merged)
     params = parse_mesh_in(text)
 
