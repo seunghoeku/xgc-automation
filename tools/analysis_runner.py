@@ -366,7 +366,7 @@ def run_flux(args: argparse.Namespace) -> int:
 
     targets = _targets(args)
     extra = ["--psi", args.psi] + (["--gmin", str(args.gmin)] if args.gmin else [])
-    rtag = ("" if args.psi == "0.3:0.999" else f"_psi{args.psi.replace(':', '-')}") + (f"_s{args.stride}" if args.stride > 1 else "")
+    rtag = ("" if args.psi == "0.3:0.999" else f"_psi{args.psi.replace(':', '-')}") + (f"_s{args.stride}" if args.stride > 1 else "") + (f"_g{args.gmin}" if args.gmin else "")
     notes = [ensure(t, "flux", args, extra, rtag) for t in targets]
     labels = _labels(args)
     window = _window(args.window)
@@ -385,7 +385,7 @@ def run_modes(args: argparse.Namespace) -> int:
     labels = _labels(args)
     for t in _targets(args):
         extra = ["--fields", args.fields, "--surfaces", args.surfaces] + (["--window", args.window] if window else [])
-        rtag = _wtag(window) or "_wlast30"
+        rtag = (_wtag(window) or "_wlast30") + (f"_s{args.stride}" if args.stride > 1 else "")
         notes = [ensure(t, "modes", args, extra, rtag)]
         tag = f"{t.rid}_modes{rtag}"
         if not window:

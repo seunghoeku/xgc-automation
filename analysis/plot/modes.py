@@ -85,6 +85,9 @@ def make(rid: str, label: str, path: str, prefix: str) -> dict:
             fig.colorbar(pc, ax=ax, shrink=0.8, pad=0.02)
             nt = d[f"nt_s{i}"]
             pw = nt[w].mean(0) if w.any() else nt[-1]
+            if not pw[1:].sum() > 0:   # surface outside the simulated region (mode-filtered or buffer zone)
+                num["surfaces"][f"psi{psn:.2f}"] = {"q": round(q, 3), "empty": True}
+                continue
             ntrue = np.arange(len(pw))
             sel = (ntrue > 0) & (ntrue % wedge == 0)
             amp = 2 * np.sqrt(pw)
@@ -144,6 +147,9 @@ def digest(num: dict) -> list[str]:
     if num["surfaces"]:
         out.append("physical n after the sideband remap (dpot amplitude [V]); use these, not the plane-FFT n:")
     for k, s in num["surfaces"].items():
+        if s.get("empty"):
+            out.append(f"  {k} (q {s['q']}): no n != 0 potential on this surface")
+            continue
         gr = s["dominant_growth"]
         out.append(f"  {k} (q {s['q']}): " + ", ".join(f"n={m['n']} {m['amplitude_V']}" for m in s["top_n_true"])
                    + f" | plane FFT says n={s['top_plane_fft_n']} | {100 * s['power_fraction_above_plane_nyquist']:.0f}% of n!=0 power above Nyquist"
