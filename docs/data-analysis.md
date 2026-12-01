@@ -119,15 +119,33 @@ combined reader direction. The reducer calls the canonical XGC-Analysis
 catalog directly because that is where explicit logical-step selection lives;
 using the legacy facade would materialize more data than this workflow needs.
 
+## Recipes: `xgc-analyze`
+
+Everyday analysis goes through named recipes rather than per-run scripts:
+
+```
+xgc-analyze state|basic|compare|er|modes|flux|plane|heatload|freq|bpdiff <simulation_id>...
+```
+
+The runner (`tools/analysis_runner.py`) resolves the id from the catalog,
+copies a reducer from `analysis/reduce/` (numpy + adios2 only) into
+`<remote_run_dir>/analysis/xgc_analyze/`, executes it on the login node under
+the rule above, pulls the npz to the data directory, draws figures locally and
+commits a numbers JSON with a text digest to the catalog. The remote Python is
+`analysis.python` of the machine in `machines.local.yaml` (it needs numpy and
+adios2 only; XGC_reader / XGC-Analysis are not required by the recipes).
+Reducers over per-step series are incremental: a second call reads only the
+files that are new. The index, options and the fixed definitions are in
+`analysis/README.md`; the agent-facing summary is the `xgc-analysis` skill.
+
+Verified end to end on Perlmutter, Polaris and Aurora (2026-11-30). Not yet
+exercised: XGCa runs (`xgc.2d`), stellar-ai.
+
 ## Planned reducers
 
-Add further reducers only when a validated case produces the required
-diagnostics. The likely sequence is:
-
-1. time/performance summary from bounded text logs;
-2. spectrum summaries for core simulations; and
-3. divertor heat-load summaries for an edge-SOL case with
-   `xgc.heatdiag2.bp`.
+Spectrum summaries (`modes`, `freq`) and divertor heat load (`heatload`) now
+exist as recipes. Still open: a time/performance summary from bounded text
+logs (`state` estimates seconds per step from file times only).
 
 Each reducer must document its required XGC products, call reusable
 `xgc_analysis` code where available, write a compact JSON/CSV/SVG/PNG artifact,

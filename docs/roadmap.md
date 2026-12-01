@@ -35,7 +35,9 @@ what was actually verified, and what is still open.
       first/latest logical steps remotely and saves bounded JSON plus a local
       SVG without transferring `.bp`. Fixture tests pass; a real HPC run still
       needs to verify the remote analysis environment before this item closes.
-      See `docs/data-analysis.md`.
+      See `docs/data-analysis.md`. The everyday path is now the recipe runner
+      `xgc-analyze` (`analysis/README.md`), verified on Perlmutter, Polaris
+      and Aurora (2026-11-30).
 - [x] 8. Polaris adapter (pbs/qsub) — PBS template, local tests, and a live
       1-node qsub/qstat/output round trip passed with exit 0 (job 7301673).
       Live qdel was not exercised; the XGC executable is compiled but not

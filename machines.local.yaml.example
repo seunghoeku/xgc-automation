@@ -32,9 +32,10 @@ perlmutter:
     python: /pscratch/sd/a/alice/venvs/xgc-gui/bin/python3
     # env_script: /pscratch/sd/a/alice/env/xgc-gui.sh  # optional
     # remote_port: 5080  # optional; otherwise a high port is selected
-  # Needed for analyze_run's oned_profiles product and for the optional f_init
-  # procedure (f_init/README.md): a login-node Python with adios2, numpy,
-  # scipy, matplotlib, and the path of YOUR XGC_reader checkout.
+  # Login-node Python for analysis. The xgc-analyze recipes (analysis/README.md)
+  # need only `python` with numpy + adios2. analyze_run's oned_profiles product
+  # and the optional f_init procedure (f_init/README.md) also need scipy,
+  # matplotlib, and the path of YOUR XGC_reader checkout.
   analysis:
     python: /path/to/your/python3    # must be able to import xgc_analysis
     pythonpath: /path/to/XGC_reader  # parent of the xgc_analysis package
