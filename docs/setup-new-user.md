@@ -93,6 +93,23 @@ that imports Flask, NumPy, Matplotlib, and ADIOS2. `gui.env_script` is optional.
 Run `uv run xgc-remote-gui plan ...` before opening a session; see
 `docs/remote-gui.md`.
 
+To analyze runs with `xgc-analyze` (the recipe runner, `analysis/README.md`),
+set `analysis.python` for each machine to a login-node interpreter that
+imports NumPy and ADIOS2; nothing else is needed remotely (`pythonpath` and
+`env_script` are optional and only matter for `analyze_run`'s
+`oned_profiles` and the `f_init` procedure). Locally, install the figure
+dependencies once and check the command:
+
+```bash
+uv sync --extra analysis
+uv run xgc-analyze list
+uv run xgc-analyze state <simulation_id>   # reads no field data: a good first test
+```
+
+The matching agent skill, `xgc-analysis`, ships in `.claude/skills/` and is
+picked up automatically by Claude Code sessions opened in this checkout; no
+installation step.
+
 ### Where your state lives (`XGC_CATALOG_DIR`)
 
 The repository is two things: shared code and documentation, and one
