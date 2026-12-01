@@ -34,7 +34,8 @@ def _synthetic_basic(path: Path, last: int = 400, growth: float = 2.0e5) -> None
         "od_gstep": np.concatenate([g[:5], g]), "od_time": np.concatenate([t[:5], t]), "od_psi": psi,
         "od_psi00": np.linspace(0.0, 1.1, 50), "od_dvdp": np.full(npsi, 3.0),
         "od_pot00_1d": np.tile(-1000.0 * np.linspace(0.0, 1.1, 50) * 0.1, (len(g) + 5, 1)),
-        "omp_psin": np.linspace(0, 1.1, 12), "omp_r": np.full(12, 2.0), "omp_bp": np.full(12, 0.5), "omp_b": np.full(12, 2.0),
+        "omp_psin": np.linspace(0, 1.1, 12), "omp_r": 2.0 + 0.2 * np.linspace(0, 1.1, 12), "omp_bp": np.full(12, 0.5), "omp_b": np.full(12, 2.0),
+        "omp_nodes": np.arange(12), "t3_pot0_omp": np.tile(-1000.0 * np.linspace(0, 1.1, 12) * 0.1, (len(g), 1)),
         "bin_psin": np.linspace(0.03, 1.07, nbin), "band_centers": np.array([0.85, 0.95]),
         "t3_gstep": g, "t3_time": t, "t3_step": g,
         "t3_dphi_rms_bin": np.outer(amp, np.ones(nbin)),
@@ -70,7 +71,7 @@ class BasicDataTests(unittest.TestCase):
         self.assertAlmostEqual(float(self.b.flow("i")[-1, 3]), 1.2e4, places=3)
         psi00, er, method = self.b.er((300, 400))
         # pot00 = -1000 psi  ->  E_r = -R Bp dphi/dpsi = +1000 V/m
-        self.assertAlmostEqual(float(np.interp(0.5, psi00, er)), 1000.0, places=3)
+        self.assertAlmostEqual(float(np.interp(0.5, psi00, er)), 0.5 * (2.0 + 0.2 * 0.5) * 1000.0, places=2)
         self.assertIn("R Bp", method)
 
     def test_growth_and_dominant_mode(self) -> None:
@@ -91,6 +92,81 @@ class BasicDataTests(unittest.TestCase):
         self.assertEqual(cmp_["window"], [213, 300])   # last 30 % of the common range
         self.assertEqual(len(cmp_["figures"]), 4)
         json.dumps(cmp_)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "numpy/matplotlib not installed")
+class Phase2PlotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_er_map_recovers_a_uniform_field(self) -> None:
+        from analysis.lib.basicdata import Basic
+        from analysis.plot import er
+        _synthetic_basic(self.dir / "n001xx_basic.npz")
+        b = Basic(self.dir / "n001xx_basic.npz")
+        # pot0 = -100 psi_N and R = 2 + 0.2 psi_N  ->  E_r = -dphi/dR = +500 V/m everywhere
+        g3, pn, R, e, zf = er.er_map(b)
+        self.assertTrue(np.allclose(e, 500.0))
+        num = er.make([b], str(self.dir / "er"), (300, 400))
+        self.assertEqual(len(num["figures"]), 2)
+        json.dumps(ar._clean(num), allow_nan=False)
+
+    def test_flux_sums_channels_and_f0(self) -> None:
+        from analysis.plot import flux
+        g = np.arange(10, 210, 10)
+        psin = np.linspace(0.3, 0.99, 12)
+        d = {"gstep": g, "step": g, "time": g * 1e-7, "mtime": g * 1.0, "psin": psin, "Vp": np.ones(12), "has_f0": np.array(1)}
+        for sp in ("i", "e"):
+            for q in ("en", "pt"):
+                for ch, val in (("ExB_turb", 3.0e5), ("ExB_n0", -1.0e5), ("mag_n0", 2.0e5), ("mag_turb", 0.0), ("3db_n0", 0.0), ("3db_turb", 0.0)):
+                    d[f"P_{sp}_{q}_{ch}"] = np.full((len(g), 12), val)
+        np.savez(self.dir / "f.npz", **d)
+        num = flux.make([("n001xx", "n001xx", str(self.dir / "f.npz"))], str(self.dir / "flux"), (100, 200))
+        row = num["per_run"]["n001xx"]["heat_flow"]["i"]["psi0.9"]
+        self.assertAlmostEqual(row["total"], 0.4)
+        self.assertEqual(set(row), {"total", "ExB_turb", "ExB_n0", "mag_n0"})   # all-zero channels are dropped
+        self.assertEqual(len(num["figures"]), 3)
+
+    def test_modes_remap_reports_physical_n(self) -> None:
+        from analysis.plot import modes
+        g = np.arange(10, 210, 10)
+        nphi, wedge = 8, 2
+        n = np.arange(nphi // 2 + 1) * wedge
+        h = np.ones((len(g), len(n))) * 1e-3
+        h[:, 2] = 1e-3 * np.exp(1.0e5 * g * 1e-7)          # plane-FFT n = 4 grows at 100 kHz
+        nt = np.zeros((len(g), 40)); nt[:, 20] = 4.0; nt[:, 4] = 1.0   # but the power sits at n_true = 20
+        nm = np.zeros((nphi, 30), np.float32); nm[2, 5] = 1.0
+        np.savez(self.dir / "m.npz", gstep=g, step=g, time=g * 1e-7, mtime=g * 1.0, n=n, nphi=np.array(nphi), wedge=np.array(wedge),
+                 fields=np.array(["dpot"]), window=np.array([100, 200]), win_steps=g[9:], h_dpot=h, prof_dpot=np.ones((len(n), 6)),
+                 psin_surf=np.linspace(0.2, 1.0, 6), surf_closed=np.ones(6, bool), n_alias=np.fft.fftfreq(nphi, 1 / nphi).astype(int) * wedge,
+                 target_psin=np.array([0.9]), target_q=np.array([2.5]), target_mmax=np.array([]), target_surfs=np.array([3]),
+                 nt_s0=nt, nm_s0=nm)
+        num = modes.make("n001xx", "n001xx", str(self.dir / "m.npz"), str(self.dir / "modes"))
+        top = num["fields"]["dpot"]["top_plane_fft_n"][0]
+        self.assertEqual(top["n"], 4)
+        self.assertAlmostEqual(top["growth"]["gamma_kHz"], 100.0, places=1)
+        s = num["surfaces"]["psi0.90"]
+        self.assertEqual(s["top_n_true"][0]["n"], 20)
+        self.assertAlmostEqual(s["power_fraction_above_plane_nyquist"], 0.8)
+        self.assertIn("n=20", "\n".join(num["digest"]))
+
+    def test_plane_reports_rms_and_peak(self) -> None:
+        from analysis.plot import plane
+        r, z = np.meshgrid(np.linspace(1, 2, 5), np.linspace(-1, 1, 5))
+        r, z = r.ravel(), z.ravel()
+        import matplotlib.tri as mtri
+        tri = mtri.Triangulation(r, z).triangles
+        val = np.zeros(25, np.float32); val[12] = 7.0
+        np.savez(self.dir / "p.npz", m_r=r, m_z=z, m_tri=tri, m_psin=np.hypot(r - 1.5, z).astype(np.float32), field=np.array("dpot"),
+                 plane=np.array(0), steps=np.array([100]), time=np.array([1e-5]), rms_ne0=np.array([1.4]), rms_n0=np.array([0.2]),
+                 ne0_100=val, n0_100=val * 0)
+        num = plane.make([("n001xx", "n001xx", str(self.dir / "p.npz"))], str(self.dir / "plane"))
+        self.assertEqual(num["per_run"]["n001xx"]["steps"]["100"]["max_at_RZ"], [1.5, 0.0])
+        self.assertTrue(Path(num["figures"][0]).exists())
 
 
 class RunnerTests(unittest.TestCase):
@@ -156,11 +232,11 @@ class RunnerTests(unittest.TestCase):
             t.npz("basic").parent.mkdir(parents=True)
             t.npz("basic").write_bytes(b"x")
             with patch.object(ar, "fetch_npz") as fetch:
-                self.assertIn("using local reduction", ar.ensure_basic(t, args))
+                self.assertIn("using local basic reduction", ar.ensure_basic(t, args))
                 fetch.assert_not_called()
                 t.status = "running"
                 fetch.return_value = {"records_1d": 1, "files_3d": 2, "files_3d_new": 1, "series": "xgc.3d", "bytes": 5}
-                self.assertIn("1 new", ar.ensure_basic(t, args))
+                self.assertIn("files_3d_new 1", ar.ensure_basic(t, args))
 
     def test_cached_numbers_are_reused_until_the_source_is_newer(self) -> None:
         src, js = self.dir / "a.npz", self.dir / "a.json"
@@ -171,6 +247,9 @@ class RunnerTests(unittest.TestCase):
         import os
         os.utime(src, (js.stat().st_mtime + 10, js.stat().st_mtime + 10))
         self.assertIsNone(ar._cached(js, [src], False))
+
+    def test_clean_turns_nan_into_null(self) -> None:
+        self.assertEqual(ar._clean({"a": [1.0, float("nan")], "b": float("inf"), "c": "x"}), {"a": [1.0, None], "b": None, "c": "x"})
 
     def test_list_names_every_recipe(self) -> None:
         out = io.StringIO()

@@ -15,11 +15,16 @@ option here instead.
 | How far did it get, how fast, what output exists | `xgc-analyze state <id>...` | no field data |
 | First look at one run: profiles, E_r, turbulence level, n-spectrum, growth, heat/particle flows | `xgc-analyze basic <id>` | oneddiag, 3d |
 | Two or more runs over the same window | `xgc-analyze compare <id> <id>... --window LO:HI` | basic reductions |
+| E_r in time: map at the outboard midplane, zonal part, band traces, ExB shear | `xgc-analyze er <id>...` | basic reductions |
+| Which n is growing / dominant, mode structure, (n, m) spectrum, physical n of a few-plane run | `xgc-analyze modes <id> --window LO:HI` | 3d (dpot, apars) |
+| Transport by channel (ExB n!=0, ExB n=0, magnetic drift, 3db), total-f safe | `xgc-analyze flux <id>... --window LO:HI` | f3d |
+| What does the turbulence look like in the poloidal plane | `xgc-analyze plane <id>... [--steps S1,S2] [--zoom R0,R1,Z0,Z1]` | 3d at those steps |
 
 `xgc-analyze list` prints the same list; `xgc-analyze <recipe> -h` the options.
-Planned, not built yet: `modes`, `flux` (f3d, f0 + df), `er`, `plane`, `freq`,
-`heatload`, `bpdiff`. Until then the one-off scripts are in the catalog under
-`runs/*/<run_id>/summaries/` and case-specific ones in `analysis/*.py`.
+`er`, `flux`, `plane` and `compare` take several ids and overlay them; `basic`
+and `modes` treat each id separately. Planned, not built yet: `freq`,
+`heatload`, `bpdiff`. One-off scripts of the past are in the catalog under
+`runs/*/<run_id>/summaries/`, case-specific ones in `analysis/*.py`.
 
 ## Options that matter
 
@@ -31,7 +36,9 @@ Planned, not built yet: `modes`, `flux` (f3d, f0 + df), `er`, `plane`, `freq`,
   Running runs are refreshed on every call; finished ones use the local npz.
 - `--force`: ignore the remote cache. `--offline`: no ssh.
 - `--replot`: redo figures/numbers that already exist for the same step and window.
-- `--stride N`: every N-th 3D file, for runs with thousands of them.
+- `--stride N`: every N-th 3D / f3d file, for runs with thousands of them
+  (`flux --stride 5` is usually enough for a window mean).
+- `modes --surfaces`, `flux --psi LO:HI`, `plane --field/--plane/--count`: see `-h`.
 - `--machine`, `--remote-dir`: for a directory the catalog does not know.
 
 ## Where things go
@@ -42,8 +49,8 @@ Planned, not built yet: `modes`, `flux` (f3d, f0 + df), `er`, `plane`, `freq`,
 | npz, PNG | data directory, `runs/<class>/<first run_id>/summaries/` |
 | numbers JSON (with digest, command, commit) | catalog, same relative path; committed by the tool |
 
-Names: `<id>_basic.npz`, `<id>_basic_g<last gstep>[_wLO-HI]*.png|json`,
-`cmp_<id>_<id>_wLO-HI*.png|json` (under the first id).
+Names: `<id>_<recipe>[_args].npz`, `<id>_basic_g<last gstep>[_wLO-HI]*.png|json`,
+`<id>_modes_wLO-HI*`, and `cmp_|er_|flux_|plane_<id>_<id>...` under the first id.
 
 ## Definitions (fixed in `lib/basicdata.py`; do not re-derive)
 
@@ -59,6 +66,15 @@ Names: `<id>_basic.npz`, `<id>_basic_g<last gstep>[_wLO-HI]*.png|json`,
   planes higher n alias into the resolved ones.
 - Growth = steepest straight stretch (R^2 >= 0.97, >= 15 outputs) of
   ln|dphi| (n != 0) before its maximum.
+- `modes`: harmonic amplitudes are peak amplitudes (rfft doubled), volume-rms
+  over closed + SOL nodes. Physical n: each (n_alias, m) on a surface goes to
+  the nearest field-aligned sideband, p = round((m/q - n_alias)/(wedge*nphi)),
+  n_true = |n_alias + wedge*nphi*p|. Quote n_true, not the plane-FFT n.
+- `flux`: line-integral surface average (dl/B_p) times V' = 2 pi sum dl/B_p,
+  f0 + df summed; closed surfaces only. Its ExB n!=0 part agrees with the
+  oneddiag ExB flow; the total differs by the f0 part oneddiag omits.
+- `er` map: E_r = -d pot0/dR on the outboard-midplane chord (3D cadence);
+  zonal part = E_r minus a +-1 cm running mean; shear = (R B_p)^2/B |d2<phi>/dpsi2|.
 - Restart overlaps are removed by keeping the last record per gstep.
 
 ## Layout

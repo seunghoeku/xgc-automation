@@ -229,3 +229,25 @@ def table(header, rows, fmt="{:>9}"):
     for r in rows:
         out.append("".join(fmt.format(c if isinstance(c, str) else f"{c:.3g}") for c in r))
     return out
+
+
+def load_dedup(path, key="gstep") -> dict:
+    """npz -> dict with restart overlaps removed along the per-file axis of ``key``."""
+    d = dict(np.load(path, allow_pickle=False))
+    n = len(d[key])
+    keep = keep_last_per_gstep(d[key])
+    if len(keep) != n:
+        for k, v in d.items():
+            if v.ndim >= 1 and v.shape[0] == n and k not in ("psin", "Vp"):
+                d[k] = v[keep]
+    return d
+
+
+def growth_of(time, amp, gstep):
+    """Linear-phase growth rate [1/s] of one amplitude history before its maximum, or None."""
+    amp = np.asarray(amp, float)
+    if not (amp > 0).any():
+        return None
+    y = np.log(np.where(amp > 0, amp, np.nan))
+    fb = best_fit(np.asarray(time, float), y, gstep, int(gstep[0]), int(gstep[int(np.nanargmax(y))]))
+    return None if fb is None else {"gamma_kHz": round(fb[0] / 1e3, 1), "window": [fb[1], fb[2]]}

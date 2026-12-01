@@ -41,6 +41,7 @@ REMOTE_SUBDIR = "analysis/xgc_analyze"
 MAX_PULL_BYTES = 400_000_000
 DEFAULT_TIMEOUT = 1800.0
 SETTLED = {"completed", "failed", "cancelled", "archived", "interrupted"}
+INCREMENTAL = {"basic", "modes", "flux"}   # reducers that take --force / --stride
 
 RECIPES: dict[str, dict[str, str]] = {
     "state": {
@@ -54,6 +55,22 @@ RECIPES: dict[str, dict[str, str]] = {
     "compare": {
         "what": "two or more runs side by side over one gstep window (uses each run's basic reduction)",
         "reads": "basic npz of each run",
+    },
+    "er": {
+        "what": "outboard-midplane Er(psi, t) map, zonal part, band traces, ExB shearing rate; one or more runs",
+        "reads": "basic npz of each run",
+    },
+    "modes": {
+        "what": "per-n amplitude history and growth, n profile vs psi, (n, m) spectrum, PHYSICAL n after sideband remap, mode shapes",
+        "reads": "xgc.3d.* (dpot, apars), mesh",
+    },
+    "flux": {
+        "what": "heat/particle flow by channel (ExB n!=0, ExB n=0, mag drift, 3db) incl. the f0 part; one or more runs",
+        "reads": "xgc.f3d.*, mesh, bfield",
+    },
+    "plane": {
+        "what": "poloidal-plane maps of the n != 0 field at a few steps; one or more runs",
+        "reads": "xgc.3d.* at the chosen steps",
     },
 }
 
@@ -76,8 +93,8 @@ class Target:
         """Data-directory twin of ``summaries`` (npz, PNG)."""
         return paths.product_target(self.summaries / "x.npz").parent
 
-    def npz(self, recipe: str) -> Path:
-        return self.data_dir / f"{self.rid}_{recipe}.npz"
+    def npz(self, recipe: str, tag: str = "") -> Path:
+        return self.data_dir / f"{self.rid}_{recipe}{tag}.npz"
 
 
 def resolve(rid: str, machine: str | None = None, remote_dir: str | None = None) -> Target:
@@ -135,30 +152,42 @@ def remote_reduce(t: Target, script: str, out_name: str | None, extra: list[str]
     return receipt
 
 
-def fetch_npz(t: Target, recipe: str, extra: list[str], timeout: float) -> dict[str, Any]:
-    receipt = remote_reduce(t, f"{recipe}.py", f"{t.rid}_{recipe}.npz", extra, timeout)
+def fetch_npz(t: Target, recipe: str, extra: list[str], timeout: float, tag: str = "") -> dict[str, Any]:
+    receipt = remote_reduce(t, f"{recipe}.py", t.npz(recipe, tag).name, extra, timeout)
     if receipt["bytes"] > MAX_PULL_BYTES:
         raise AnalysisError(f"{t.rid}: reduction is {receipt['bytes']} bytes, above the {MAX_PULL_BYTES} pull ceiling")
-    local = t.npz(recipe)
+    local = t.npz(recipe, tag)
     local.parent.mkdir(parents=True, exist_ok=True)
     cfg = m.get_machine(t.machine)
     ssh.pull(ssh.host_for(cfg), receipt["out"], str(local))
     return receipt
 
 
-def ensure_basic(t: Target, args: argparse.Namespace) -> str:
-    """Make sure the local basic npz exists and is current; say what was done."""
-    local = t.npz("basic")
+def ensure(t: Target, recipe: str, args: argparse.Namespace, extra: list[str] | None = None, tag: str = "") -> str:
+    """Make sure the local npz of ``recipe`` exists and is current; say what was done.
+
+    A settled run (completed, failed, ...) with a local npz is not re-reduced
+    unless --refresh; a running one is refreshed on every call, and the
+    reducers then read only the files that are new.
+    """
+    local = t.npz(recipe, tag)
     if args.offline or (local.exists() and t.status in SETTLED and not args.refresh):
         if not local.exists():
             raise AnalysisError(f"{t.rid}: no local reduction at {local} (drop --offline)")
-        return f"{t.rid}: using local reduction (run {t.status or 'state unknown'}; --refresh to re-reduce)"
-    extra = ["--force"] if args.force else []
-    if args.stride > 1:
+        return f"{t.rid}: using local {recipe} reduction (run {t.status or 'state unknown'}; --refresh to re-reduce)"
+    extra = list(extra or [])
+    if args.force and recipe in INCREMENTAL:
+        extra.append("--force")
+    if getattr(args, "stride", 1) > 1 and recipe in INCREMENTAL:
         extra += ["--stride", str(args.stride)]
-    r = fetch_npz(t, "basic", extra, args.timeout)
-    return (f"{t.rid}: reduced on {t.machine}: {r['records_1d']} 1D records, {r['files_3d']} {r['series']} files "
-            f"({r['files_3d_new']} new), {r['bytes'] / 1e6:.1f} MB")
+    r = fetch_npz(t, recipe, extra, args.timeout, tag)
+    shown = ", ".join(f"{k} {r[k]}" for k in ("records_1d", "files_3d", "files_3d_new", "files_f3d", "files_f3d_new",
+                                              "window", "surfaces", "steps") if k in r)
+    return f"{t.rid}: {recipe} reduced on {t.machine}: {shown}, {r['bytes'] / 1e6:.1f} MB"
+
+
+def ensure_basic(t: Target, args: argparse.Namespace) -> str:
+    return ensure(t, "basic", args)
 
 
 # ---- catalog side --------------------------------------------------------------
@@ -178,7 +207,19 @@ def save_numbers(path: Path, name: str, document: dict[str, Any]) -> dict[str, A
     return {"written": True, "path": str(path)}
 
 
+def _clean(obj: Any) -> Any:
+    """NaN / inf are not JSON: store them as null."""
+    if isinstance(obj, dict):
+        return {k: _clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean(v) for v in obj]
+    if isinstance(obj, float) and obj != obj or obj in (float("inf"), float("-inf")):
+        return None
+    return obj
+
+
 def _document(recipe: str, numbers: dict[str, Any], sources: list[Path]) -> dict[str, Any]:
+    numbers = _clean(numbers)
     return {"recipe": recipe, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "command": "xgc-analyze " + " ".join(sys.argv[1:]), "automation_commit": _commit(),
             "sources": [str(s) for s in sources], **numbers}
@@ -248,50 +289,129 @@ def run_state(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_basic(args: argparse.Namespace) -> int:
-    from analysis.lib.basicdata import Basic
-    from analysis.plot import basic as plot_basic
-
-    for rid in args.ids:
-        t = resolve(rid, args.machine, args.remote_dir)
-        notes = [ensure_basic(t, args)]
-        b = Basic(t.npz("basic"), rid=rid)
-        window = _window(args.window)
-        tag = f"{rid}_basic_g{int(b.gstep[-1])}" + (f"_w{window[0]}-{window[1]}" if window else "")
-        json_path = t.summaries / f"{tag}.json"
-        doc = _cached(json_path, [t.npz("basic")], args.replot)
-        cached = doc is not None
-        if doc is None:
-            numbers = plot_basic.make(b, str(t.data_dir / tag), window)
-            doc = _document("basic", numbers, [t.npz("basic")])
-            save_numbers(json_path, tag, doc)
-        _report(doc, json_path, notes, cached)
-    return 0
-
-
-def run_compare(args: argparse.Namespace) -> int:
-    from analysis.lib.basicdata import Basic, default_window
-    from analysis.plot import compare as plot_compare
-
-    if len(args.ids) < 2:
-        raise AnalysisError("compare needs at least two simulation ids")
-    targets = [resolve(rid) for rid in args.ids]
-    notes = [ensure_basic(t, args) for t in targets]
-    labels = dict(x.split("=", 1) for x in (args.label or []))
-    runs = [Basic(t.npz("basic"), rid=t.rid, label=f"{t.rid}: {labels[t.rid]}" if t.rid in labels else t.rid) for t in targets]
-    window = _window(args.window) or default_window(runs)
-    tag = "cmp_" + "_".join(args.ids) + f"_w{window[0]}-{window[1]}" + (f"_p{args.pstep}" if args.pstep else "")
-    first = targets[0]
+def _finish(recipe: str, tag: str, first: Target, sources: list[Path], make, args: argparse.Namespace, notes: list[str]) -> int:
+    """Draw (unless the same numbers already exist), store the numbers, print the digest."""
     json_path = first.summaries / f"{tag}.json"
-    sources = [t.npz("basic") for t in targets]
     doc = _cached(json_path, sources, args.replot)
     cached = doc is not None
     if doc is None:
-        numbers = plot_compare.make(runs, str(first.data_dir / tag), window, args.pstep)
-        doc = _document("compare", numbers, sources)
+        first.data_dir.mkdir(parents=True, exist_ok=True)
+        doc = _document(recipe, make(str(first.data_dir / tag)), sources)
         save_numbers(json_path, tag, doc)
     _report(doc, json_path, notes, cached)
     return 0
+
+
+def _labels(args: argparse.Namespace) -> dict[str, str]:
+    return dict(x.split("=", 1) for x in (getattr(args, "label", None) or []))
+
+
+def _label(rid: str, labels: dict[str, str]) -> str:
+    return f"{rid}: {labels[rid]}" if rid in labels else rid
+
+
+def _wtag(window: tuple[int, int] | None) -> str:
+    return f"_w{window[0]}-{window[1]}" if window else ""
+
+
+def _targets(args: argparse.Namespace) -> list[Target]:
+    return [resolve(rid, args.machine, args.remote_dir) for rid in args.ids]
+
+
+def run_basic(args: argparse.Namespace) -> int:
+    from analysis.lib.basicdata import Basic
+    from analysis.plot import basic as plot
+
+    for t in _targets(args):
+        notes = [ensure(t, "basic", args)]
+        b = Basic(t.npz("basic"), rid=t.rid, label=_label(t.rid, _labels(args)))
+        window = _window(args.window)
+        tag = f"{t.rid}_basic_g{int(b.gstep[-1])}{_wtag(window)}"
+        _finish("basic", tag, t, [t.npz("basic")], lambda prefix: plot.make(b, prefix, window), args, notes)
+    return 0
+
+
+def _basics(args: argparse.Namespace, minimum: int = 1):
+    from analysis.lib.basicdata import Basic, default_window
+
+    targets = _targets(args)
+    if len(targets) < minimum:
+        raise AnalysisError(f"{args.recipe} needs at least {minimum} simulation ids")
+    notes = [ensure(t, "basic", args) for t in targets]
+    labels = _labels(args)
+    runs = [Basic(t.npz("basic"), rid=t.rid, label=_label(t.rid, labels)) for t in targets]
+    return targets, notes, runs, _window(args.window) or default_window(runs)
+
+
+def run_compare(args: argparse.Namespace) -> int:
+    from analysis.plot import compare as plot
+
+    targets, notes, runs, window = _basics(args, 2)
+    tag = "cmp_" + "_".join(args.ids) + _wtag(window) + (f"_p{args.pstep}" if args.pstep else "")
+    return _finish("compare", tag, targets[0], [t.npz("basic") for t in targets],
+                   lambda prefix: plot.make(runs, prefix, window, args.pstep), args, notes)
+
+
+def run_er(args: argparse.Namespace) -> int:
+    from analysis.plot import er as plot
+
+    targets, notes, runs, window = _basics(args)
+    tag = "er_" + "_".join(args.ids) + _wtag(window)
+    return _finish("er", tag, targets[0], [t.npz("basic") for t in targets],
+                   lambda prefix: plot.make(runs, prefix, window), args, notes)
+
+
+def run_flux(args: argparse.Namespace) -> int:
+    from analysis.plot import flux as plot
+
+    targets = _targets(args)
+    extra = ["--psi", args.psi] + (["--gmin", str(args.gmin)] if args.gmin else [])
+    rtag = ("" if args.psi == "0.3:0.999" else f"_psi{args.psi.replace(':', '-')}") + (f"_s{args.stride}" if args.stride > 1 else "")
+    notes = [ensure(t, "flux", args, extra, rtag) for t in targets]
+    labels = _labels(args)
+    window = _window(args.window)
+    runs = [(t.rid, _label(t.rid, labels), str(t.npz("flux", rtag))) for t in targets]
+    tag = "flux_" + "_".join(args.ids) + rtag + (_wtag(window) or "_wlast30")
+    if not window:   # the default window moves with the run, so never reuse numbers for it
+        args.replot = True
+    return _finish("flux", tag, targets[0], [t.npz("flux", rtag) for t in targets],
+                   lambda prefix: plot.make(runs, prefix, window), args, notes)
+
+
+def run_modes(args: argparse.Namespace) -> int:
+    from analysis.plot import modes as plot
+
+    window = _window(args.window)
+    labels = _labels(args)
+    for t in _targets(args):
+        extra = ["--fields", args.fields, "--surfaces", args.surfaces] + (["--window", args.window] if window else [])
+        rtag = _wtag(window) or "_wlast30"
+        notes = [ensure(t, "modes", args, extra, rtag)]
+        tag = f"{t.rid}_modes{rtag}"
+        if not window:
+            args.replot = True
+        _finish("modes", tag, t, [t.npz("modes", rtag)],
+                lambda prefix: plot.make(t.rid, _label(t.rid, labels), str(t.npz("modes", rtag)), prefix), args, notes)
+    return 0
+
+
+def run_plane(args: argparse.Namespace) -> int:
+    from analysis.plot import plane as plot
+
+    targets = _targets(args)
+    extra = ["--field", args.field, "--plane", str(args.plane), "--count", str(args.count)] + (["--steps", args.steps] if args.steps else [])
+    rtag = f"_{args.field}" + (f"_s{args.steps.replace(',', '-')}" if args.steps else f"_c{args.count}") + (f"_pl{args.plane}" if args.plane else "")
+    if not args.steps:   # "evenly spaced through the series" changes while a run advances
+        for t in targets:
+            if t.status not in SETTLED:
+                args.refresh = True
+    notes = [ensure(t, "plane", args, extra, rtag) for t in targets]
+    labels = _labels(args)
+    zoom = tuple(float(x) for x in args.zoom.split(",")) if args.zoom else None
+    runs = [(t.rid, _label(t.rid, labels), str(t.npz("plane", rtag))) for t in targets]
+    tag = "plane_" + "_".join(args.ids) + rtag + (f"_z{args.zoom.replace(',', '_')}" if zoom else "")
+    return _finish("plane", tag, targets[0], [t.npz("plane", rtag) for t in targets],
+                   lambda prefix: plot.make(runs, prefix, zoom), args, notes)
 
 
 def run_list(_: argparse.Namespace) -> int:
@@ -325,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--offline", action="store_true", help="use the local reduction, no ssh")
         p.add_argument("--stride", type=int, default=1, help="read every N-th 3D file")
         p.add_argument("--replot", action="store_true", help="redo figures and numbers even if they exist")
+        p.add_argument("--label", action="append", metavar="ID=TEXT", help="legend text for one run; repeatable")
 
     p = sub.add_parser("basic", help=RECIPES["basic"]["what"])
     common(p)
@@ -335,8 +456,36 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     reduction(p)
     p.add_argument("--pstep", type=int, help="gstep of the profile panels (default: window end)")
-    p.add_argument("--label", action="append", metavar="ID=TEXT", help="legend text for one run; repeatable")
     p.set_defaults(fn=run_compare)
+
+    p = sub.add_parser("er", help=RECIPES["er"]["what"])
+    common(p)
+    reduction(p)
+    p.set_defaults(fn=run_er)
+
+    p = sub.add_parser("flux", help=RECIPES["flux"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--psi", default="0.3:0.999", metavar="LO:HI", help="psi_N range of the closed surfaces")
+    p.add_argument("--gmin", type=int, default=0, help="skip f3d files before this gstep")
+    p.set_defaults(fn=run_flux)
+
+    p = sub.add_parser("modes", help=RECIPES["modes"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--fields", default="dpot,apars", help="3D fields (missing ones are skipped)")
+    p.add_argument("--surfaces", default="0.75,0.85,0.90,0.95", help="psi_N of the (n, m) spectrum surfaces")
+    p.set_defaults(fn=run_modes)
+
+    p = sub.add_parser("plane", help=RECIPES["plane"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--steps", metavar="S1,S2,...", help="steps to show (nearest existing file)")
+    p.add_argument("--count", type=int, default=4, help="without --steps: this many evenly spaced steps")
+    p.add_argument("--field", default="dpot")
+    p.add_argument("--plane", type=int, default=0)
+    p.add_argument("--zoom", metavar="R0,R1,Z0,Z1", help="plot window in metres")
+    p.set_defaults(fn=run_plane)
 
     args = ap.parse_args(argv)
     if getattr(args, "no_sync", False):
@@ -345,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--remote-dir takes exactly one simulation id")
     try:
         return args.fn(args)
-    except (AnalysisError, ssh.SSHError, da.DataAnalysisError, KeyError) as exc:
+    except (AnalysisError, ssh.SSHError, da.DataAnalysisError, KeyError, ValueError) as exc:
         print(f"xgc-analyze: {exc}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as exc:
