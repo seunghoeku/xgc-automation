@@ -176,6 +176,38 @@ only initialised for login shells (`MODULEPATH` from
 license server. There is no scheduler and no node-hour cost; absolute rule 4
 does not apply, rule 1 (confirm first) does.
 
+### A new equilibrium or a changed small input
+
+`--set` changes `xgc_mesh_in` values only. To bring in files that the base
+record does not have, give their local paths:
+
+```bash
+xgc-sim mesh generate k031509_8780 --base <existing mesh of the same device> \
+    --equilibrium ~/exp/KSTAR/g031509.008780_kin_8 \
+    --file limiterFile=~/exp/KSTAR/lim_new.txt --file inter_curve_spacing_file=surf_k31509.txt \
+    --set num_phi_planes=32
+```
+
+| Option (CLI / MCP `generate_mesh`) | Effect |
+|---|---|
+| `--equilibrium PATH` / `equilibrium=` | a geqdsk or XGC `.eqd` for a new equilibrium. `eqdskFile` is set to the file's name. On confirm the file is copied to the data directory, `meshes/equilibria/<sha256[:12]>/<name>`, and staged from that copy; the new record's `inputs.equilibrium.local` points at it. |
+| `--file KEY=PATH` / `files={KEY: PATH}` | replaces one small input of the base recipe with a local file; repeat per key. The key is set to the file's name, and the file is pushed to the machine and kept in the new record's recipe directory. |
+
+`KEY` is one of the small-input keys of `xgc_mesh_in`: `limiterFile`,
+`inter_curve_spacing_file`, `intra_curve_spacing_file`,
+`inter_curve_spacing_private_file`, `eq_tempi_file`. Anything else (an output
+name, `eqdskFile`) is refused; the equilibrium goes through `--equilibrium`.
+Do not also `--set` the same key: an explicit `--set` wins, and the file
+would then not be the one named in `xgc_mesh_in`. As with every plan, nothing
+is copied or written until `--confirm`: the plan lists each input with where
+it will come from (`new equilibrium`, `catalog copy`), so check that list
+before confirming. A path that is not a file is an error at plan time.
+
+The surface list and poloidal spacing of the base usually do not fit a new
+equilibrium unchanged (different separatrix, wall clearance); replace them
+with `--file` or expect the failure causes listed under "What a mesh is made
+from".
+
 `check_generation` (`xgc-sim mesh status`, MCP `mesh_status`) reads
 `tomms.rc`; with exit code 0 and the three outputs present it hashes them,
 reads the vertex and triangle counts from the file headers and sets
