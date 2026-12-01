@@ -812,10 +812,17 @@ def generate_mesh(
     overrides: dict[str, str] | None = None,
     machine: str | None = None,
     description: str = "",
+    equilibrium: str | None = None,
+    files: dict[str, str] | None = None,
     confirm: bool = False,
     replace: bool = False,
 ) -> dict[str, Any]:
     """Plan, and after confirmation start, a ``tomms_meshgen`` run on the mesh machine.
+
+    ``equilibrium`` is a local geqdsk/``.eqd`` path for a new equilibrium; it
+    replaces ``eqdskFile`` and is copied into the data directory on confirm.
+    ``files`` maps small-input keys (``{"limiterFile": "/path/wall.txt"}``)
+    to local files that replace the base's.
 
     ``base`` is an existing mesh record; ``overrides`` set ``xgc_mesh_in``
     keys (``{"num_phi_planes": "128"}``). Without ``confirm`` the plan is
@@ -827,7 +834,10 @@ def generate_mesh(
     from tools import meshes
 
     try:
-        plan = meshes.plan_generation(mesh_id, base=base, overrides=overrides, machine=machine, description=description)
+        plan = meshes.plan_generation(
+            mesh_id, base=base, overrides=overrides, machine=machine, description=description, equilibrium=equilibrium,
+            files=files,
+        )
         if not confirm:
             return plan
         return meshes.start_generation(plan, confirm=True, replace=replace)

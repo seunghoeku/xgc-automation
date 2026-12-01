@@ -367,6 +367,39 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaisesRegex(meshes.MeshIndexError, "already exists"):
             meshes.plan_generation("tcv69271_nphi128_test", base="tcv69271_nphi240_nt_jul_20_2026", machine="flux", meshes_dir=self.meshes_dir)
 
+    def test_new_equilibrium_is_copied_to_the_data_directory_and_staged(self) -> None:
+        from unittest import mock
+        eq = Path(self.tmp.name) / "g031509.008780_kin_8"
+        eq.write_text("geqdsk\n")
+        with mock.patch.object(meshes.paths, "DATA_ROOT", self.data_root):
+            plan = meshes.plan_generation("k031509_test", base="tcv69271_nphi240_nt_jul_20_2026", machine="flux",
+                                          equilibrium=eq, meshes_dir=self.meshes_dir)
+            self.assertEqual(meshes.parse_mesh_in(plan["xgc_mesh_in"])["eqdskFile"], eq.name)
+            item = {s["role"]: s for s in plan["stage"]}["equilibrium"]
+            self.assertEqual(item["from"], "new equilibrium")
+            self.assertEqual(plan["missing"], [])
+            self.assertFalse(Path(item["data_copy"]).exists())  # the plan writes nothing
+            meshes.start_generation(plan, confirm=True, meshes_dir=self.meshes_dir, remote=self.remote)
+        copy = self.data_root / "meshes" / "equilibria" / meshes.sha256_of(eq)[:12] / eq.name
+        self.assertEqual(copy.read_text(), "geqdsk\n")
+        record = meshes.load("k031509_test", meshes_dir=self.meshes_dir)
+        self.assertEqual(record["inputs"]["equilibrium"]["local"], str(copy.relative_to(self.data_root)))
+        self.assertIn(f"{ROOT}/k031509_test/{eq.name}", [dest for _src, dest in self.remote.pushed])
+
+    def test_local_small_input_replaces_the_base_file(self) -> None:
+        wall = Path(self.tmp.name) / "lim_new.txt"
+        wall.write_text("2\n1.0 0.0\n2.0 0.0\n")
+        plan = meshes.plan_generation("t_wall", base="tcv69271_nphi240_nt_jul_20_2026", machine="flux",
+                                      files={"limiterFile": wall}, meshes_dir=self.meshes_dir)
+        self.assertEqual(meshes.parse_mesh_in(plan["xgc_mesh_in"])["limiterFile"], "lim_new.txt")
+        item = {s["role"]: s for s in plan["stage"]}["limiter"]
+        self.assertEqual((item["from"], item["local"]), ("catalog copy", str(wall.resolve())))
+        meshes.start_generation(plan, confirm=True, meshes_dir=self.meshes_dir, remote=self.remote)
+        self.assertEqual((self.meshes_dir / "t_wall" / "lim_new.txt").read_text(), wall.read_text())
+        with self.assertRaisesRegex(meshes.MeshIndexError, "not a small-input key"):
+            meshes.plan_generation("t_bad", base="tcv69271_nphi240_nt_jul_20_2026", machine="flux",
+                                   files={"nodeFile": wall}, meshes_dir=self.meshes_dir)
+
     def test_check_closes_the_record_when_outputs_appear(self) -> None:
         plan = meshes.plan_generation("tcv69271_nphi128_test", base="tcv69271_nphi240_nt_jul_20_2026",
                                       machine="flux", meshes_dir=self.meshes_dir)

@@ -751,6 +751,8 @@ def _cmd_mesh(args: argparse.Namespace) -> int:
             plan = meshes.plan_generation(
                 args.mesh_id, base=args.base, overrides=_parse_columns(args.set),
                 machine=args.machine, description=args.description or "",
+                equilibrium=args.equilibrium,
+                files=_parse_columns(args.file) if args.file else None,
             )
             if args.confirm:
                 payload = meshes.start_generation(plan, confirm=True, replace=args.replace)
@@ -1074,6 +1076,9 @@ def _parser() -> argparse.ArgumentParser:
     m_gen.add_argument("--base", required=True, help="existing mesh record whose recipe is the starting point")
     m_gen.add_argument("--set", action="append", metavar="KEY=VALUE", help="xgc_mesh_in override; repeat per key")
     m_gen.add_argument("--machine")
+    m_gen.add_argument("--equilibrium", metavar="PATH", help="local geqdsk/.eqd for a new equilibrium; replaces eqdskFile")
+    m_gen.add_argument("--file", action="append", metavar="KEY=PATH",
+                       help="replace a small input (limiterFile, inter_curve_spacing_file, ...) with a local file")
     m_gen.add_argument("--description")
     m_gen.add_argument("--confirm", action="store_true", help="stage the recipe and start tomms_meshgen (after reviewing the plan)")
     m_gen.add_argument("--replace", action="store_true", help="reuse an existing work directory")

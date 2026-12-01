@@ -982,9 +982,21 @@ def plan_generation(
     overrides: dict[str, str | None] | None = None,
     machine: str | None = None,
     description: str = "",
+    equilibrium: Path | str | None = None,
+    files: dict[str, Path | str] | None = None,
     meshes_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Everything a run of ``tomms_meshgen`` for ``mesh_id`` would do; writes nothing.
+
+    ``files`` maps small-input keys of ``xgc_mesh_in`` (``limiterFile``,
+    ``inter_curve_spacing_file``, ...) to local files that replace the base's:
+    the key is set to the file's name and the file is staged from that path
+    and kept in the new record's recipe directory.
+
+    ``equilibrium`` is a local geqdsk/``.eqd`` for a new equilibrium: it
+    replaces ``eqdskFile`` and is staged from its content-addressed copy in
+    the data directory (``meshes/equilibria/<sha256[:12]>/<name>``), which
+    ``start_generation`` creates.
 
     ``base`` is an existing mesh record whose recipe is the starting point.
     ``overrides`` set ``xgc_mesh_in`` keys. Output names are forced to
@@ -1003,6 +1015,20 @@ def plan_generation(
     forced = {"nodeFile": f"{mesh_id}.node", "elmFile": f"{mesh_id}.ele", "addinfoflxFile": f"{mesh_id}.flx.aif"}
     if settings["tomms"].get("license"):
         forced["SimLic"] = str(settings["tomms"]["license"])
+    eq_path = Path(equilibrium).expanduser().resolve() if equilibrium else None
+    if eq_path is not None:
+        if not eq_path.is_file():
+            raise MeshIndexError(f"equilibrium {eq_path} is not a file")
+        forced[EQUILIBRIUM_KEY] = eq_path.name
+    local_files: dict[str, Path] = {}
+    for key, path in (files or {}).items():
+        if key not in FILE_KEYS:
+            raise MeshIndexError(f"{key!r} is not a small-input key ({', '.join(FILE_KEYS)})")
+        fp = Path(path).expanduser().resolve()
+        if not fp.is_file():
+            raise MeshIndexError(f"{key}: {fp} is not a file")
+        forced[key] = fp.name
+        local_files[fp.name] = fp
     merged: dict[str, str | None] = {**forced, **dict(overrides or {})}
     text = render_mesh_in(base_text, merged)
     params = parse_mesh_in(text)
@@ -1017,7 +1043,9 @@ def plan_generation(
     for role, name in recipe_files(params).items():
         local = base_dir / name
         remote_src = f"{base_source}/{name}" if base_source else None
-        if (base_inputs.get(role) or {}).get("missing") and (base_inputs[role].get("name") == name):
+        if name in local_files:
+            stage.append({"role": role, "name": name, "from": "catalog copy", "local": str(local_files[name])})
+        elif (base_inputs.get(role) or {}).get("missing") and (base_inputs[role].get("name") == name):
             # The base recipe named it and did not have it either; TOMMS ran without it.
             stage.append({"role": role, "name": name, "from": "absent in base (not staged)"})
         elif local.is_file():
@@ -1028,7 +1056,10 @@ def plan_generation(
             stage.append({"role": role, "name": name, "from": "missing"})
     eq_name = params.get(EQUILIBRIUM_KEY, "")
     eq_entry = (base_record.get("inputs") or {}).get("equilibrium") or {}
-    if eq_name:
+    if eq_name and eq_path is not None:
+        stage.append({"role": "equilibrium", "name": eq_name, "from": "new equilibrium", "local": str(eq_path),
+                      "data_copy": str(_equilibrium_copy_path(eq_path))})
+    elif eq_name:
         local_eq = paths.DATA_ROOT / eq_entry["local"] if eq_entry.get("local") else None
         if base_source and base_machine == machine and eq_entry.get("name") == eq_name:
             stage.append({"role": "equilibrium", "name": eq_name, "from": "remote copy", "remote": f"{base_source}/{eq_name}"})
@@ -1056,6 +1087,11 @@ def plan_generation(
         "description": description,
         "note": "login-node run, detached; no scheduler, no node-hours. Confirm to stage and start.",
     }
+
+
+def _equilibrium_copy_path(eq_path: Path) -> Path:
+    """Content-addressed data-directory location of an equilibrium file."""
+    return paths.DATA_ROOT / "meshes" / "equilibria" / sha256_of(eq_path)[:12] / eq_path.name
 
 
 def _tomms_version(exe: str | None) -> str | None:
@@ -1093,6 +1129,12 @@ def start_generation(
     remote.shell(f"mkdir -p {q(work_dir)}")
     remote.write_text(f"{work_dir}/{RECIPE_NAME}", plan["xgc_mesh_in"])
     for item in plan["stage"]:
+        if item["from"] == "new equilibrium":
+            copy = Path(item["data_copy"])
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            if not copy.is_file():
+                shutil.copy2(item["local"], copy)
+            item["from"], item["local"] = "data directory", str(copy)
         dest = f"{work_dir}/{item['name']}"
         if item["from"] in ("catalog copy", "data directory"):
             remote.push(Path(item["local"]), dest)
