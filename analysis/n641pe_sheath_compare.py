@@ -57,7 +57,8 @@ def steps_in(path, var):
 p0 = os.path.join(BASE, "sheath_m3_2")
 rz = rd(p0 + "/xgc.mesh.bp", "rz"); r, z = rz[:, 0], rz[:, 1]
 psi = rd(p0 + "/xgc.mesh.bp", "psi")
-wn = rd(p0 + "/xgc.mesh.bp", "grid_wall_nodes") - 1
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+wn = wall_nodes0_path(p0 + "/xgc.mesh.bp")
 region = rd(p0 + "/xgc.mesh.bp", "region")
 x_psi = float(rd(p0 + "/xgc.equil.bp", "eq_x_psi")); x_r = float(rd(p0 + "/xgc.equil.bp", "eq_x_r")); x_z = float(rd(p0 + "/xgc.equil.bp", "eq_x_z"))
 ax_r = float(rd(p0 + "/xgc.equil.bp", "eq_axis_r")); ax_z = float(rd(p0 + "/xgc.equil.bp", "eq_axis_z"))

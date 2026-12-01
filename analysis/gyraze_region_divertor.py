@@ -6,7 +6,8 @@ plt.rcParams.update({"font.size": 11})
 d, out = sys.argv[1], sys.argv[2]
 W = [tuple(int(x) for x in a.split(",")) for a in sys.argv[3:5]]; fstep = int(sys.argv[5])
 rd = lambda f, k, i=None: np.asarray(f.read(k) if i is None else f.read(k, step_selection=[i, 1])).reshape(-1)
-with adios2.FileReader(f"{d}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = f.read("grid_wall_nodes") - 1
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+with adios2.FileReader(f"{d}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = wall_nodes0(f)
 with adios2.FileReader(f"{d}/xgc.equil.bp") as f: xpsi = float(rd(f, "eq_x_psi")[0]); xr = float(rd(f, "eq_x_r")[0]); xz = float(rd(f, "eq_x_z")[0])
 with adios2.FileReader(f"{d}/xgc.gyraze.bp") as f: ang = np.degrees(rd(f, "bfield_impact_angle"))
 with adios2.FileReader(f"{d}/xgc.f2d.{fstep:05d}.bp") as f: Te = ((rd(f, "e_T_para") + 2 * rd(f, "e_T_perp")) / 3)[wall]

@@ -30,7 +30,8 @@ def rd(p, v, st=None):
 
 d0 = RUNS[0][1]
 rz = rd(d0 + "/xgc.mesh.bp", "rz"); r, z = rz[:, 0], rz[:, 1]; cnct = rd(d0 + "/xgc.mesh.bp", "nd_connect_list")
-psi = rd(d0 + "/xgc.mesh.bp", "psi"); wn = rd(d0 + "/xgc.mesh.bp", "grid_wall_nodes") - 1
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+psi = rd(d0 + "/xgc.mesh.bp", "psi"); wn = wall_nodes0_path(d0 + "/xgc.mesh.bp")
 eq = d0 + "/xgc.equil.bp"; x_psi = float(rd(eq, "eq_x_psi")); x_r = float(rd(eq, "eq_x_r")); x_z = float(rd(eq, "eq_x_z"))
 ax_r = float(rd(eq, "eq_axis_r")); ax_z = float(rd(eq, "eq_axis_z")); psin = psi / x_psi
 B = rd(d0 + "/xgc.bfield.bp", "bfield"); Bmag = np.sqrt((B**2).sum(0))

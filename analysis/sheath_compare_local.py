@@ -31,7 +31,8 @@ def rd(path, var, step=None):
         return np.squeeze(np.asarray(f.read(var) if step is None else f.read(var, step_selection=[step, 1])))
 
 d0 = RUNS[0][1]
-rz = rd(d0 + "/xgc.mesh.bp", "rz"); r, z = rz[:, 0], rz[:, 1]; psi = rd(d0 + "/xgc.mesh.bp", "psi"); wn = rd(d0 + "/xgc.mesh.bp", "grid_wall_nodes") - 1
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+rz = rd(d0 + "/xgc.mesh.bp", "rz"); r, z = rz[:, 0], rz[:, 1]; psi = rd(d0 + "/xgc.mesh.bp", "psi"); wn = wall_nodes0_path(d0 + "/xgc.mesh.bp")
 x_psi = float(rd(d0 + "/xgc.equil.bp", "eq_x_psi")); x_r = float(rd(d0 + "/xgc.equil.bp", "eq_x_r")); x_z = float(rd(d0 + "/xgc.equil.bp", "eq_x_z"))
 psin = psi / x_psi; div = z[wn] < x_z
 inner_w = np.where(div & (r[wn] < x_r))[0]; inner_w = inner_w[np.argsort(psin[wn][inner_w])]

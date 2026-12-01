@@ -19,9 +19,10 @@ def rd(f, k, i=None):
 
 fig, axs = plt.subplots(2, 3, figsize=(22, 11))
 summary = {}
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
 for lab, d in runs:
     with adios2.FileReader(f"{d}/xgc.mesh.bp") as f:
-        rz = f.read("rz"); psi = f.read("psi"); wall = f.read("grid_wall_nodes") - 1
+        rz = f.read("rz"); psi = f.read("psi"); wall = wall_nodes0(f)
     with adios2.FileReader(f"{d}/xgc.equil.bp") as f:
         xpsi = float(f.read("eq_x_psi")); xr = float(f.read("eq_x_r")); xz = float(f.read("eq_x_z"))
     psin = psi / xpsi; R = rz[:, 0]; Z = rz[:, 1]

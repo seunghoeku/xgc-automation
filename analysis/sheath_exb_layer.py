@@ -28,7 +28,8 @@ def rd(p, v):
 
 d0 = runs[0][1]
 rz = rd(d0 + "/xgc.mesh.bp", "rz"); r, z = rz[:, 0], rz[:, 1]; cnct = rd(d0 + "/xgc.mesh.bp", "nd_connect_list")
-psi = rd(d0 + "/xgc.mesh.bp", "psi"); wn = rd(d0 + "/xgc.mesh.bp", "grid_wall_nodes") - 1; region = rd(d0 + "/xgc.mesh.bp", "region")
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+psi = rd(d0 + "/xgc.mesh.bp", "psi"); wn = wall_nodes0_path(d0 + "/xgc.mesh.bp"); region = rd(d0 + "/xgc.mesh.bp", "region")
 x_psi = float(rd(d0 + "/xgc.equil.bp", "eq_x_psi")); x_r = float(rd(d0 + "/xgc.equil.bp", "eq_x_r")); x_z = float(rd(d0 + "/xgc.equil.bp", "eq_x_z"))
 psin = psi / x_psi
 B = rd(d0 + "/xgc.bfield.bp", "bfield"); BR, BZ, BP = B[0], B[1], B[2]; B2 = BR**2 + BZ**2 + BP**2

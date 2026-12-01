@@ -33,7 +33,8 @@ print(f"hidden widths base {Hb}, unconv {Hu}; mu grid {mu_grid.min():.3g}..{mu_g
 print("SVM support-vector ranges: alpha %.2f..%.2f deg, gamma %.3f..%.3f, phi_norm %.2f..%.2f" % (sv[:,0].min(), sv[:,0].max(), sv[:,1].min(), sv[:,1].max(), sv[:,2].min(), sv[:,2].max()))
 # ---- d0109sa divertor wall nodes: alpha, gamma, phi_norm (two windows)
 rd = lambda f, k, i=None: np.asarray(f.read(k) if i is None else f.read(k, step_selection=[i, 1])).reshape(-1)
-with adios2.FileReader(f"{run}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = f.read("grid_wall_nodes") - 1
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+with adios2.FileReader(f"{run}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = wall_nodes0(f)
 with adios2.FileReader(f"{run}/xgc.equil.bp") as f: xpsi = float(rd(f, "eq_x_psi")[0]); xr = float(rd(f, "eq_x_r")[0]); xz = float(rd(f, "eq_x_z")[0])
 with adios2.FileReader(f"{run}/xgc.bfield.bp") as f: B = np.linalg.norm(np.asarray(f.read("bfield")), axis=0)[wall]
 with adios2.FileReader(f"{run}/xgc.gyraze.bp") as f: alpha_w = np.degrees(rd(f, "bfield_impact_angle"))

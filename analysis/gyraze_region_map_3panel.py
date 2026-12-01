@@ -8,8 +8,9 @@ with adios2.FileReader("gyraze_surrogate_mpe.bp") as f: A = {k: np.asarray(f.rea
 sv = A["svm.support_vectors"].reshape(-1, 3); co = A["svm.coefficients"].reshape(-1); ic = float(A["svm.intercept"][0]); kg = float(A["svm.kernel_gamma"][0])
 svm = lambda a, gm, ph: ic + (np.exp(-kg * ((sv - [a, gm, ph]) ** 2).sum(1)) * co).sum()
 rd = lambda f, k, i=None: np.asarray(f.read(k) if i is None else f.read(k, step_selection=[i, 1])).reshape(-1)
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
 def pts(run, lo, hi, fs):
-    with adios2.FileReader(f"{run}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = f.read("grid_wall_nodes") - 1
+    with adios2.FileReader(f"{run}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = wall_nodes0(f)
     with adios2.FileReader(f"{run}/xgc.equil.bp") as f: xpsi = float(rd(f, "eq_x_psi")[0]); xz = float(rd(f, "eq_x_z")[0])
     with adios2.FileReader(f"{run}/xgc.bfield.bp") as f: B = np.linalg.norm(np.asarray(f.read("bfield")), axis=0)[wall]
     with adios2.FileReader(f"{run}/xgc.gyraze.bp") as f: al = np.degrees(rd(f, "bfield_impact_angle"))

@@ -5,7 +5,8 @@ import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 plt.rcParams.update({"font.size": 11, "lines.linewidth": 1.8})
 dg, dc, out = sys.argv[1:4]; GMAX = int(sys.argv[4]); FS = int(sys.argv[5])
 rd = lambda f, k, i=None: np.asarray(f.read(k) if i is None else f.read(k, step_selection=[i, 1])).reshape(-1)
-with adios2.FileReader(f"{dg}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = f.read("grid_wall_nodes") - 1
+from xgc_mesh_wall import wall_nodes0, wall_nodes0_path   # grid_wall_nodes index base detected from the mesh boundary
+with adios2.FileReader(f"{dg}/xgc.mesh.bp") as f: rz = f.read("rz"); psi = f.read("psi"); wall = wall_nodes0(f)
 with adios2.FileReader(f"{dg}/xgc.equil.bp") as f: xpsi = float(rd(f, "eq_x_psi")[0]); xr = float(rd(f, "eq_x_r")[0]); xz = float(rd(f, "eq_x_z")[0])
 pw, Rw, Zw = psi[wall] / xpsi, rz[wall, 0], rz[wall, 1]
 outer = (Zw < xz) & (Rw > xr); band = outer & (pw >= 1.0) & (pw <= 1.045); strike = outer & (pw >= 1.0) & (pw <= 1.014)
