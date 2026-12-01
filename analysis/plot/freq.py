@@ -24,7 +24,8 @@ def peaks(f, p, count=3):
     return [{"f_kHz": round(float(f[i]) / 1e3, 2), "share_of_power": round(float(p[max(i - 1, 1): i + 2].sum() / tot), 3)} for i in idx]
 
 
-def make(rid: str, label: str, path: str, prefix: str) -> dict:
+def make(rid: str, label: str, path: str, prefix: str, fmax_khz: float | None = None) -> dict:
+    """fmax_khz limits the plotted frequency range (PSD x axis, n-f map y axis); numbers keep the full range."""
     plt = style.apply(10)
     from matplotlib.colors import LogNorm
     INK, INK2 = style.INK, style.INK2
@@ -60,6 +61,14 @@ def make(rid: str, label: str, path: str, prefix: str) -> dict:
                                           "moves_toward": "-phi" if fs[i] > 0 else "+phi",
                                           "share_of_power": round(float(sub[i, j] / (sub.sum() or 1.0)), 3)}
             nf_[f"psi{pn:.3f}"] = entry
+        if fmax_khz:
+            ax.set_xlim(0, fmax_khz)
+            sel = (f[1:] / 1e3) <= fmax_khz
+            ys = [d[f"p_{v}_{k}_{s_}"][1:][sel] for k in range(len(psin)) for s_ in ("lfs", "hfs") if f"p_{v}_{k}_{s_}" in d]
+            if ys and sel.any():
+                ys = np.concatenate(ys); ys = ys[ys > 0]
+                if ys.size:
+                    ax.set_ylim(ys.min() / 2, ys.max() * 2)
         ax.set_xlabel("frequency [kHz]"); ax.set_ylabel(f"PSD [{UNIT.get(v, '')}$^2$/Hz]"); ax.legend(fontsize=8)
         ax.set_title(f"{label}: {v}, gstep {num['window'][0]}-{num['window'][1]} (solid LFS, dashed HFS)", color=INK)
     p_ = f"{prefix}_psd.png"; fig.savefig(p_); plt.close(fig); figures.append(p_)
@@ -77,6 +86,8 @@ def make(rid: str, label: str, path: str, prefix: str) -> dict:
                                norm=LogNorm(vmin=vmax * 1e-4, vmax=vmax), cmap="magma", shading="flat")
             ax.axhline(0, color="w", lw=0.5); ax.axvline(0, color="w", lw=0.5); ax.grid(False)
             ax.set_title(rf"$\psi_N$ {psin[k]:.3f}", color=INK); ax.set_xlabel("toroidal mode number n")
+            if fmax_khz:
+                ax.set_ylim(-fmax_khz, fmax_khz)
             fig.colorbar(im, ax=ax, shrink=0.8)
         axs[0][0].set_ylabel("frequency [kHz]  (n>0, f>0: toward $-\\phi$)")
         fig.suptitle(f"{label}: {v} near the outboard midplane, gstep {num['window'][0]}-{num['window'][1]}", color=INK)

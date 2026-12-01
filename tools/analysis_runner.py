@@ -454,8 +454,9 @@ def run_freq(args: argparse.Namespace) -> int:
         extra = ["--window", args.window, "--fields", args.fields, "--surfaces", args.surfaces] + (["--stride", str(args.stride)] if args.stride > 1 else [])
         rtag = _wtag(window) + (f"_s{args.stride}" if args.stride > 1 else "")
         notes = [ensure(t, "freq", args, extra, rtag)]
-        _finish("freq", f"{t.rid}_freq{rtag}", t, [t.npz("freq", rtag)],
-                lambda prefix: plot.make(t.rid, _label(t.rid, labels), str(t.npz("freq", rtag)), prefix), args, notes)
+        ftag = f"_f{args.fmax:g}" if args.fmax else ""   # figures differ, so they get their own name
+        _finish("freq", f"{t.rid}_freq{rtag}{ftag}", t, [t.npz("freq", rtag)],
+                lambda prefix: plot.make(t.rid, _label(t.rid, labels), str(t.npz("freq", rtag)), prefix, args.fmax), args, notes)
     return 0
 
 
@@ -574,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
     reduction(p)
     p.add_argument("--fields", default="dpot,apars", help="3D fields (missing ones are skipped)")
     p.add_argument("--surfaces", default="0.90,0.95,0.98,1.00,1.02", help="psi_N of the surfaces")
+    p.add_argument("--fmax", type=float, default=None, metavar="KHZ", help="plot frequencies up to KHZ only (figures; numbers keep the full range)")
     p.set_defaults(fn=run_freq)
 
     p = sub.add_parser("bpdiff", help=RECIPES["bpdiff"]["what"])

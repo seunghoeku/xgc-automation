@@ -42,6 +42,8 @@ recipes are in `analysis/cases/`; one-offs of the past are in the catalog under
 - `--replot`: redo figures/numbers that already exist for the same step and window.
 - `--stride N`: every N-th 3D / f3d file, for runs with thousands of them
   (`flux --stride 5` is usually enough for a window mean).
+- `freq --fmax KHZ`: plot only up to that frequency (figures; the numbers keep
+  the full range).
 - `modes --surfaces`, `flux --psi LO:HI`, `plane --field/--plane/--count`: see `-h`.
 - `--machine`, `--remote-dir`: for a directory the catalog does not know.
 
