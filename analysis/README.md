@@ -19,12 +19,16 @@ option here instead.
 | Which n is growing / dominant, mode structure, (n, m) spectrum, physical n of a few-plane run | `xgc-analyze modes <id> --window LO:HI` | 3d (dpot, apars) |
 | Transport by channel (ExB n!=0, ExB n=0, magnetic drift, 3db), total-f safe | `xgc-analyze flux <id>... --window LO:HI` | f3d |
 | What does the turbulence look like in the poloidal plane | `xgc-analyze plane <id>... [--steps S1,S2] [--zoom R0,R1,Z0,Z1]` | 3d at those steps |
+| Wall / divertor heat load: power by species, q_par at each strike point, Eich lambda_q and S | `xgc-analyze heatload <id> [--window LO:HI]` | heatdiag2 |
+| Frequencies on flux surfaces, n-f map at the outboard midplane, propagation direction | `xgc-analyze freq <id> --window LO:HI [--stride N]` | 3d in the window |
+| Which variables differ between two runs, and by how much | `xgc-analyze bpdiff <idA> <idB> [--step N] [--files F1,F2]` | non-step bp files |
 
 `xgc-analyze list` prints the same list; `xgc-analyze <recipe> -h` the options.
-`er`, `flux`, `plane` and `compare` take several ids and overlay them; `basic`
-and `modes` treat each id separately. Planned, not built yet: `freq`,
-`heatload`, `bpdiff`. One-off scripts of the past are in the catalog under
-`runs/*/<run_id>/summaries/`, case-specific ones in `analysis/*.py`.
+`er`, `flux`, `plane` and `compare` take several ids and overlay them; `basic`,
+`modes`, `heatload` and `freq` treat each id separately. `state` and `bpdiff`
+only print (no figures, nothing stored). Case-specific scripts that are not
+recipes are in `analysis/cases/`; one-offs of the past are in the catalog under
+`runs/*/<run_id>/summaries/`.
 
 ## Options that matter
 
@@ -75,6 +79,13 @@ Names: `<id>_<recipe>[_args].npz`, `<id>_basic_g<last gstep>[_wLO-HI]*.png|json`
   oneddiag ExB flow; the total differs by the f0 part oneddiag omits.
 - `er` map: E_r = -d pot0/dR on the outboard-midplane chord (3D cadence);
   zonal part = E_r minus a +-1 cm running mean; shear = (R B_p)^2/B |d2<phi>/dpsi2|.
+- `heatload`: q_surf = power / (2 pi R ds); q_par = q_surf / cos(strike_angle)
+  where cos > 5e-3; distance mapped to the outer midplane with xgc.bfieldm.bp;
+  Eich fit over -10..40 mm; a strike point is where the wall crosses psi_N = 1.
+- `freq`: linear detrend, Hann window, one-sided PSD with sum(p) df = variance,
+  averaged over planes and the nodes of each surface half (split at R_axis).
+  n-f maps: for n > 0, f > 0 moves toward -phi, f < 0 toward +phi. Resolution
+  1/(window duration), Nyquist 1/(2 x sample spacing).
 - Restart overlaps are removed by keeping the last record per gstep.
 
 ## Layout
@@ -92,5 +103,6 @@ The remote Python is `analysis.python` of the machine in `machines.local.yaml`.
 1. `reduce/<name>.py`: `<run_dir> <out.npz>` arguments, end with
    `xgcred.finish(...)`, file-access dominant, npz well under 400 MB.
 2. `plot/<name>.py`: `make(...)` returning a dict with `figures` and `digest`.
-3. Register it in `RECIPES` and add a `run_<name>` in `tools/analysis_runner.py`.
+3. Register it in `RECIPES` and add a `run_<name>` in `tools/analysis_runner.py`
+   (and a row in `.claude/skills/xgc-analysis/SKILL.md`).
 4. Add one row to the table above and a test in `tests/test_analysis_runner.py`.

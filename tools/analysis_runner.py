@@ -72,6 +72,18 @@ RECIPES: dict[str, dict[str, str]] = {
         "what": "poloidal-plane maps of the n != 0 field at a few steps; one or more runs",
         "reads": "xgc.3d.* at the chosen steps",
     },
+    "heatload": {
+        "what": "wall power by species, wall map, q_par at each strike point with Eich fit (lambda_q, S)",
+        "reads": "xgc.heatdiag2.bp, equil, bfieldm",
+    },
+    "freq": {
+        "what": "frequency spectra on flux surfaces (LFS/HFS), n-f map at the outboard midplane, propagation direction",
+        "reads": "xgc.3d.* in the window (whole field per sample: use --stride)",
+    },
+    "bpdiff": {
+        "what": "two runs variable by variable: which ADIOS2 variables differ and by how much (no figures)",
+        "reads": "non-step xgc.*.bp of both runs (last step); --step N adds the per-step files",
+    },
 }
 
 
@@ -182,7 +194,8 @@ def ensure(t: Target, recipe: str, args: argparse.Namespace, extra: list[str] | 
         extra += ["--stride", str(args.stride)]
     r = fetch_npz(t, recipe, extra, args.timeout, tag)
     shown = ", ".join(f"{k} {r[k]}" for k in ("records_1d", "files_3d", "files_3d_new", "files_f3d", "files_f3d_new",
-                                              "window", "surfaces", "steps") if k in r)
+                                              "window", "surfaces", "steps", "records", "blocks", "samples",
+                                              "resolution_kHz", "nyquist_kHz") if k in r)
     return f"{t.rid}: {recipe} reduced on {t.machine}: {shown}, {r['bytes'] / 1e6:.1f} MB"
 
 
@@ -414,6 +427,69 @@ def run_plane(args: argparse.Namespace) -> int:
                    lambda prefix: plot.make(runs, prefix, zoom), args, notes)
 
 
+def run_heatload(args: argparse.Namespace) -> int:
+    from analysis.plot import heatload as plot
+
+    window = _window(args.window)
+    labels = _labels(args)
+    for t in _targets(args):
+        rtag = f"_b{args.block}" if args.block != 10 else ""
+        notes = [ensure(t, "heatload", args, ["--block", str(args.block)], rtag)]
+        tag = f"{t.rid}_heatload{rtag}" + (_wtag(window) or "_wlast30")
+        if not window:
+            args.replot = True
+        _finish("heatload", tag, t, [t.npz("heatload", rtag)],
+                lambda prefix: plot.make(t.rid, _label(t.rid, labels), str(t.npz("heatload", rtag)), prefix, window), args, notes)
+    return 0
+
+
+def run_freq(args: argparse.Namespace) -> int:
+    from analysis.plot import freq as plot
+
+    if not args.window:
+        raise AnalysisError("freq needs --window LO:HI (the resolution is 1 / window duration)")
+    window = _window(args.window)
+    labels = _labels(args)
+    for t in _targets(args):
+        extra = ["--window", args.window, "--fields", args.fields, "--surfaces", args.surfaces] + (["--stride", str(args.stride)] if args.stride > 1 else [])
+        rtag = _wtag(window) + (f"_s{args.stride}" if args.stride > 1 else "")
+        notes = [ensure(t, "freq", args, extra, rtag)]
+        _finish("freq", f"{t.rid}_freq{rtag}", t, [t.npz("freq", rtag)],
+                lambda prefix: plot.make(t.rid, _label(t.rid, labels), str(t.npz("freq", rtag)), prefix), args, notes)
+    return 0
+
+
+def run_bpdiff(args: argparse.Namespace) -> int:
+    if len(args.ids) != 2:
+        raise AnalysisError("bpdiff takes exactly two simulation ids")
+    a, b = (resolve(rid, args.machine) for rid in args.ids)
+    if a.machine != b.machine:
+        raise AnalysisError(f"bpdiff needs both runs on one machine ({a.rid}: {a.machine}, {b.rid}: {b.machine})")
+    extra = [b.remote_dir] + (["--files", args.files] if args.files else []) + (["--step", str(args.step)] if args.step is not None else [])
+    r = remote_reduce(a, "bpdiff.py", None, extra + ["--top", str(args.top)], min(args.timeout, 1800.0))
+    if args.json:
+        print(json.dumps(r, indent=1))
+        return 0
+    print(f"bpdiff {a.rid} (a) vs {b.rid} (b) on {a.machine}; last step of each file; rel = max|a-b| / max|a|")
+    for name, v in r["files"].items():
+        if "error" in v:
+            print(f"{name}: error {v['error']}")
+            continue
+        extras = "".join(f", {k} {len(v[k])}" for k in ("only_a", "only_b", "shape") if v[k])
+        print(f"{name}: {v['identical']} identical, {v['n_differ']} differ{extras}")
+        for e in v["differ"]:
+            rel = "-" if e["rel"] is None else f"{e['rel']:.2e}"
+            print(f"    {e['name']:38s} rel {rel:>9s}  max|d| {e['max_abs']:.3e}  {100 * e['share']:.1f}% of {e['size']}")
+        if v["n_differ"] > len(v["differ"]):
+            print(f"    ... {v['n_differ'] - len(v['differ'])} more (--top N, or --json)")
+        for k in ("only_a", "only_b"):
+            if v[k]:
+                print(f"    {k}: {', '.join(v[k][:8])}" + (" ..." if len(v[k]) > 8 else ""))
+        for nm, sa, sb in v["shape"][:5]:
+            print(f"    shape {nm}: {sa} vs {sb}")
+    return 0
+
+
 def run_list(_: argparse.Namespace) -> int:
     for name, r in RECIPES.items():
         print(f"{name:8s} {r['what']}\n{'':8s} reads: {r['reads']}")
@@ -486,6 +562,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--plane", type=int, default=0)
     p.add_argument("--zoom", metavar="R0,R1,Z0,Z1", help="plot window in metres")
     p.set_defaults(fn=run_plane)
+
+    p = sub.add_parser("heatload", help=RECIPES["heatload"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--block", type=int, default=10, help="records per time block of the per-segment data")
+    p.set_defaults(fn=run_heatload)
+
+    p = sub.add_parser("freq", help=RECIPES["freq"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--fields", default="dpot,apars", help="3D fields (missing ones are skipped)")
+    p.add_argument("--surfaces", default="0.90,0.95,0.98,1.00,1.02", help="psi_N of the surfaces")
+    p.set_defaults(fn=run_freq)
+
+    p = sub.add_parser("bpdiff", help=RECIPES["bpdiff"]["what"])
+    common(p)
+    p.add_argument("--files", metavar="F1,F2", help="only these files")
+    p.add_argument("--step", type=int, help="also compare the per-step files of this step")
+    p.add_argument("--top", type=int, default=15, help="differing variables listed per file")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=run_bpdiff)
 
     args = ap.parse_args(argv)
     if getattr(args, "no_sync", False):

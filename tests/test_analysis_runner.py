@@ -154,6 +154,51 @@ class Phase2PlotTests(unittest.TestCase):
         self.assertAlmostEqual(s["power_fraction_above_plane_nyquist"], 0.8)
         self.assertIn("n=20", "\n".join(num["digest"]))
 
+    def test_heatload_recovers_an_eich_profile(self) -> None:
+        from analysis.plot import heatload
+        x = np.linspace(-10, 40, 120)
+        y = heatload.eich(x, 8.0, 1.2, 3.0, 0.5, 0.1)
+        p = heatload.fit_eich(x, y)
+        self.assertAlmostEqual(p[2], 3.0, places=2)   # lambda_q
+        self.assertAlmostEqual(p[1], 1.2, places=2)   # S
+        # a straight wall crossing the separatrix once, power following the same profile
+        nseg = 200
+        psin = np.linspace(0.99, 1.04, nseg)
+        mid_psin = np.linspace(0.9, 1.1, 50); mid_r = 2.0 + 0.5 * (mid_psin - 0.9)
+        d = (np.interp(psin, mid_psin, mid_r) - np.interp(1.0, mid_psin, mid_r)) * 1e3
+        r = np.full(nseg, 1.5); ds = np.full(nseg, 0.001); area = 2 * np.pi * r * ds
+        prof = heatload.eich(d, 8.0e6, 1.2, 3.0, 0.5, 0.0) * area * 0.5            # cos(strike) = 0.5
+        g = np.arange(10, 310, 10)
+        blocks = g.reshape(3, 10)[:, [0, -1]]
+        np.savez(self.dir / "h.npz", species=np.array(["e", "i"]), gstep=g, time=g * 1e-6, block_gstep=blocks, block_time=blocks.mean(1) * 1e-6,
+                 block=np.array(10), r=r, z=np.linspace(-1.2, -1.0, nseg), ds=ds, strike_angle=np.full(nseg, np.arccos(0.5)),
+                 psi=psin * 0.2, psix=np.array(0.2), eq_axis_r=np.array(1.7), eq_axis_z=np.array(0.0),
+                 mid_psin=mid_psin, mid_r=mid_r, mid_dpdr=np.full(50, 0.6),
+                 e_P=np.full(30, prof.sum() * 0.75), i_P=np.full(30, prof.sum() * 0.25),
+                 e_Pseg=np.tile(prof * 0.75, (3, 1)), i_Pseg=np.tile(prof * 0.25, (3, 1)))
+        num = heatload.make("n001xx", "n001xx", str(self.dir / "h.npz"), str(self.dir / "hl"), (110, 300))
+        self.assertEqual(num["blocks_in_window"], 2)
+        (name, s), = num["strikes"].items()
+        self.assertEqual(name, "lower #0")
+        self.assertAlmostEqual(s["eich"]["lambda_q_mm"], 3.0, delta=0.15)
+        self.assertAlmostEqual(num["wall_power_MW"]["total"], prof.sum() / 1e6, places=3)
+
+    def test_freq_finds_the_peak_and_direction(self) -> None:
+        from analysis.plot import freq
+        nt, dt, nphi = 128, 1e-6, 8
+        f = np.fft.rfftfreq(nt, dt); fs = np.fft.fftshift(np.fft.fftfreq(nt, dt))
+        p = np.full(len(f), 1e-6); p[20] = 5.0; p[40] = 1.0
+        n = np.fft.fftfreq(nphi, 1 / nphi).astype(int) * 2
+        pn = np.full((nt, nphi), 1e-9); pn[int(np.argmin(abs(fs + f[20]))), 3] = 1.0     # n = +6 at negative f
+        np.savez(self.dir / "fq.npz", fields=np.array(["dpot"]), steps=np.arange(nt) * 10, time=np.arange(nt) * dt, freq=f, freq_signed=fs,
+                 nphi=np.array(nphi), wedge=np.array(2), psin=np.array([0.95]), surf=np.array([7]), uniform=np.array(1), dt=np.array(dt),
+                 n=n, p_dpot_0_lfs=p, pn_dpot_0=pn, rms_dpot=np.ones((1, nt)))
+        num = freq.make("n001xx", "n001xx", str(self.dir / "fq.npz"), str(self.dir / "fq"))
+        e = num["fields"]["dpot"]["psi0.950"]
+        self.assertAlmostEqual(e["lfs"]["peaks"][0]["f_kHz"], f[20] / 1e3, places=1)
+        self.assertEqual((e["midplane_peak"]["n"], e["midplane_peak"]["moves_toward"]), (6, "+phi"))
+        self.assertEqual(len(num["figures"]), 2)
+
     def test_plane_reports_rms_and_peak(self) -> None:
         from analysis.plot import plane
         r, z = np.meshgrid(np.linspace(1, 2, 5), np.linspace(-1, 1, 5))
@@ -250,6 +295,21 @@ class RunnerTests(unittest.TestCase):
 
     def test_clean_turns_nan_into_null(self) -> None:
         self.assertEqual(ar._clean({"a": [1.0, float("nan")], "b": float("inf"), "c": "x"}), {"a": [1.0, None], "b": None, "c": "x"})
+
+    def test_bpdiff_needs_one_machine_and_prints_differences(self) -> None:
+        ta = ar.Target("n001pe", "perlmutter", "/s/a", self.dir, "completed", "n001pe")
+        tb = ar.Target("n002po", "polaris", "/s/b", self.dir, "completed", "n002po")
+        with patch.object(ar, "resolve", side_effect=[ta, tb]):
+            self.assertEqual(ar.main(["bpdiff", "n001pe", "n002po"]), 1)
+        tb.machine = "perlmutter"
+        receipt = {"files": {"xgc.units.bp": {"identical": 3, "n_differ": 1, "only_a": [], "only_b": ["x"], "shape": [],
+                                              "differ": [{"name": "sml_dt", "max_abs": 1e-7, "rel": 0.5, "share": 1.0, "size": 1}]}}}
+        out = io.StringIO()
+        with patch.object(ar, "resolve", side_effect=[ta, tb]), patch.object(ar, "remote_reduce", return_value=receipt) as rr, redirect_stdout(out):
+            self.assertEqual(ar.main(["bpdiff", "n001pe", "n002po", "--step", "20"]), 0)
+        self.assertEqual(rr.call_args[0][3][:3], ["/s/b", "--step", "20"])
+        self.assertIn("sml_dt", out.getvalue())
+        self.assertIn("3 identical, 1 differ", out.getvalue())
 
     def test_list_names_every_recipe(self) -> None:
         out = io.StringIO()
