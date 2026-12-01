@@ -199,6 +199,7 @@ submission. Full rules and handoffs: `docs/repo-roles.md`.
 | One submission end to end | `docs/workflow.md` |
 | Simulation IDs, directory naming, reservation flow | `docs/simulation-ids.md` |
 | Catalog records, origins, status machine, `xgc-sim`, Sheets | `docs/simulation-catalog.md` |
+| Analyzing a run: recipe index (`xgc-analyze state/basic/compare`); look here before writing a script | `analysis/README.md` |
 | Remote reduction, analysis placement rules | `docs/data-analysis.md` |
 | SSH aliases, ControlMaster, sshproxy, multiplexing | `docs/ssh-setup.md` |
 | First-time setup, overlay files, absent personal data | `docs/setup-new-user.md` |

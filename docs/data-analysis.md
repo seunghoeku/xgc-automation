@@ -119,6 +119,17 @@ combined reader direction. The reducer calls the canonical XGC-Analysis
 catalog directly because that is where explicit logical-step selection lives;
 using the legacy facade would materialize more data than this workflow needs.
 
+## Recipes: `xgc-analyze`
+
+Everyday analysis goes through named recipes rather than per-run scripts:
+`xgc-analyze state|basic|compare <simulation_id>...`. The runner
+(`tools/analysis_runner.py`) resolves the id from the catalog, copies a
+reducer from `analysis/reduce/` (numpy + adios2 only) next to the run,
+executes it on the login node under the rule above, pulls the npz to the data
+directory, draws figures locally and commits a numbers JSON with a text digest
+to the catalog. The index, options and the fixed definitions are in
+`analysis/README.md`.
+
 ## Planned reducers
 
 Add further reducers only when a validated case produces the required
