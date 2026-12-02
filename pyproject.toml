@@ -47,6 +47,7 @@ analysis3d = [
 xgc-remote-gui = "tools.remote_gui:main"
 xgc-sim = "tools.simcat_cli:main"
 xgc-queue-watch = "tools.queue_watch:main"
+xgc-run-watch = "tools.run_watch:main"
 xgc-analyze = "tools.analysis_runner:main"
 # Optional non-Maxwellian f_init procedure (f_init/README.md); not part of the
 # everyday flow, so it has its own package and entry point.

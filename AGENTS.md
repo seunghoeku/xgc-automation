@@ -211,6 +211,7 @@ submission. Full rules and handoffs: `docs/repo-roles.md`.
 | HPC-Campaign `.aca` archive built when a simulation completes | `docs/campaign.md` |
 | Tape archive rules (HPSS, what is included, naming, restart files) | `docs/archive-perlmutter.md` |
 | Unattended queue polling from a local timer | `docs/queue-watch.md` |
+| Which finished jobs need judgement; the run-watch Orca bot and its precheck | `docs/run-watch.md` |
 | Standalone SwiftBar monitor distribution | [hpc-queue-monitor](https://github.com/seunghoeku/hpc-queue-monitor); checkout integration in `docs/queue-watch.md` |
 | Non-Maxwellian `f_init` procedure (optional; load only when asked) | `f_init/README.md`, skill `f-init` |
 | Rotation-input matching loop for XGCa (optional; load only when asked) | `flow_match/README.md`, CLI `xgc-flowmatch` |

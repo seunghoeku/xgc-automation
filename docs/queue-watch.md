@@ -11,6 +11,9 @@ knows about, so a job submitted by hand -- no catalog record, no reserved
 number -- is invisible to it. The watcher asks the scheduler what the user has
 queued instead, which catches those too.
 
+Deciding which departures need a human, and waking a bot only for those, is
+the layer above this one: `docs/run-watch.md`.
+
 ## Choose an installation mode
 
 For general users, use the standalone
