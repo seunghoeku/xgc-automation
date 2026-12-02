@@ -142,6 +142,10 @@ def _print_show(payload: dict[str, Any]) -> None:
             )
             if run.get("provenance"):
                 print(f"      provenance: {run['provenance']}")
+            by = run.get("submitted_by")
+            if isinstance(by, dict) and by.get("agent"):
+                session = by.get("session_id") or "no session id"
+                print(f"      submitted by: {by['agent']} ({session})")
 
     if record.get("ai_note"):
         print(f"  ai note: {record['ai_note']}")

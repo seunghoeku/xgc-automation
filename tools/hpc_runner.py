@@ -34,6 +34,7 @@ from typing import Any
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from tools import agent_session
 from tools import dryrun
 from tools import build_banner
 from tools import campaign
@@ -906,6 +907,7 @@ def _link_catalog(record: dict[str, Any], meta_path: Path) -> dict[str, Any] | N
                 "machine": record["machine"],
                 "job_id": record["job_id"],
                 "submitted_at": record["submitted_at"],
+                "submitted_by": record.get("submitted_by"),
                 "provenance": _display_path(meta_path),
                 "remote_run_dir": record["remote_run_dir"],
                 "input_sha256": record.get("input_sha256"),
@@ -1257,6 +1259,8 @@ def submit(
     plan: SubmissionPlan | None = None,
     case_dir: str | None = None,
     skip_dryrun: bool | None = None,
+    agent: str | None = None,
+    session_id: str | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Submit a job, but only with explicit confirmation.
@@ -1280,6 +1284,10 @@ def submit(
     -- in the first configured queue that can take it now, so a debug queue the
     user already occupies is skipped for a regular one -- and its verdict is
     attached on the next status check.
+
+    The submitting AI session is recorded as ``submitted_by``
+    (``agent_session.detect``); ``agent``/``session_id`` override what the
+    environment says, for agents whose MCP server cannot see their id.
     """
     if plan is None:
         # A real XGC run must execute in its case directory; default to it.
@@ -1373,6 +1381,7 @@ def submit(
         "job_name": plan.job_name,
         "submitted_at": _now().isoformat(),
         "submitted_from": socket.gethostname(),
+        "submitted_by": agent_session.detect(agent=agent, session_id=session_id),
         "remote_run_dir": plan.remote_run_dir,
         "remote_script_path": plan.remote_script_path,
         "simulation_id": (
@@ -1406,6 +1415,7 @@ def submit(
         "run_id": plan.run_id,
         "machine": plan.machine,
         "remote_run_dir": plan.remote_run_dir,
+        "submitted_by": record["submitted_by"],
         "provenance": _display_path(meta_path),
         "resources": plan.resources,
         "input_sha256": captured["input_sha256"],

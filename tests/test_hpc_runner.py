@@ -1171,11 +1171,17 @@ class SubmitToStatusLifecycleTests(unittest.TestCase):
                     confirm=True,
                     simulation_id="n645st",
                     case_dir="/scratch/xgc-runs/n645st_tcv",
+                    agent="codex",
+                    session_id="thread-1",
                 )
 
             self.assertTrue(result["submitted"])
             self.assertEqual(result["catalog"], {"simulation_id": "n645st", "linked": True})
             record = hr.catalog.read_record("n645st")
+            # The submitting session travels to the catalog run entry.
+            by = record["runs"][0]["submitted_by"]
+            self.assertEqual((by["agent"], by["session_id"]), ("codex", "thread-1"))
+            self.assertEqual(result["submitted_by"], by)
             self.assertEqual(record["status"], "submitted")
             self.assertEqual(record["runs"][0]["job_id"], "777")
             self.assertEqual(record["input_sha256"], result["input_sha256"])

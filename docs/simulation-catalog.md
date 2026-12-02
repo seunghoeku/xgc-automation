@@ -93,6 +93,11 @@ runs:
     machine: perlmutter
     job_id: "12345"
     submitted_at: 2026-08-30T10:10:10+00:00
+    submitted_by:              # the AI session that submitted it (tools/agent_session.py)
+      agent: claude-code       # codex / opencode / human
+      session_id: bd741d45-b3a9-40c2-ba2d-1397173e3be0
+      orca_session_id: null    # set when Orca launched the session
+      source: env:CLAUDE_CODE_SESSION_ID
     provenance: runs/master/run-20260830T101010Z/provenance.json
     remote_run_dir: /pscratch/.../n645pe_tcv_delta_f_linear
     state: completed
@@ -120,6 +125,23 @@ updated_at: ...
 `runs` is the link that used to be missing. A simulation has one number and one
 directory but many submission attempts, each with its own timestamp `run_id`
 and its own provenance record; the catalog holds them together.
+
+`submitted_by` names the conversation that submitted a run, by session id
+rather than title (titles are generated late and can be renamed; the id
+names the transcript). Where the id comes from:
+
+| Agent | Id | How the submission learns it | Transcript |
+|---|---|---|---|
+| Claude Code | UUID | `CLAUDE_CODE_SESSION_ID`, inherited by the MCP server and by Bash commands | `~/.claude/projects/<dir>/<id>.jsonl` |
+| Codex | thread UUID | `CODEX_THREAD_ID` in shell commands only; its MCP server is shared between threads, so the agent passes `agent="codex", session_id=...` to `submit_job` | `~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl` |
+| opencode | `ses_...` | `OPENCODE_SESSION_ID`, or passed to `submit_job` | `session` table of `~/.local/share/opencode/opencode.db` |
+| Orca (any agent) | UUID | `ORCA_AGENT_SESSION_ID`, stored as `orca_session_id` | |
+
+Without an id the agent is still named from the process ancestry
+(`source: process`), and a submission with no agent at all is `human`. A
+long-running MCP server keeps the id of the session that started it, so a
+Claude Code `/clear` can leave the previous id; `submitted_at` places the
+submission in the transcript either way.
 
 ### Origins
 

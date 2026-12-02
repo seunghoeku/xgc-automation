@@ -650,6 +650,7 @@ def attach_run(
         "machine": run.get("machine"),
         "job_id": run.get("job_id"),
         "submitted_at": run.get("submitted_at") or _now(),
+        "submitted_by": run.get("submitted_by"),
         "provenance": run.get("provenance"),
         "remote_run_dir": run.get("remote_run_dir"),
         "state": run.get("state"),

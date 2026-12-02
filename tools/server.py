@@ -1130,6 +1130,8 @@ def submit_job(
     depend_on: str | None = None,
     xgc_args: str | None = None,
     exclude_nodes: str | None = None,
+    agent: str | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Submit a job to the scheduler. Requires explicit human confirmation.
 
@@ -1164,6 +1166,13 @@ def submit_job(
     ``qos`` and ``constraint`` set the Slurm QOS and node constraint;
     ``exclude_nodes`` is a Slurm hostlist the job must not use. Pass the same
     values that were given to plan_job.
+
+    The submitting AI session is recorded as ``submitted_by`` in the
+    provenance and the catalog run. Claude Code needs nothing (its id is in
+    this server's environment). A Codex agent passes ``agent="codex"`` and
+    ``session_id`` = the value of ``$CODEX_THREAD_ID`` from its shell, which
+    this shared server cannot see; opencode passes ``agent="opencode"`` and
+    its ``ses_...`` id when it is not in the environment.
     """
     return hr.submit(
         machine,
@@ -1191,6 +1200,8 @@ def submit_job(
         depend_on=depend_on,
         xgc_args=xgc_args,
         exclude_nodes=exclude_nodes,
+        agent=agent,
+        session_id=session_id,
     )
 
 
