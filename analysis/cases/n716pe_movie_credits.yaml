@@ -1,0 +1,14 @@
+# Closing card of the n716pe torus movie (TCV #69271 NT), for xgc-analyze movie --credits.
+# One entry per block; scale 1.0 is the body size.
+- scale: 1.5
+  lines:
+    - XGC gyrokinetic simulation of turbulence in
+    - "TCV negative-triangularity discharge #69271"
+- scale: 1.2
+  lines:
+    - "Simulation and visualization: Seung-Hoe Ku (PPPL)"
+- scale: 1.0
+  lines:
+    - NT benchmark study
+    - Center for Edge of Tokamak Optimization (CETOP), SciDAC-5
+    - Computed on Perlmutter at NERSC

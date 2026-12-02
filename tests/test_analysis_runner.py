@@ -311,6 +311,40 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("sml_dt", out.getvalue())
         self.assertIn("3 identical, 1 differ", out.getvalue())
 
+    def test_movie_zoom_target_is_the_strongest_turbulence(self) -> None:
+        from analysis.plot import torusmovie as tmv
+        r, z = np.meshgrid(np.linspace(1.0, 2.0, 41), np.linspace(-0.02, 0.02, 3))
+        r, z = r.ravel(), z.ravel()
+        psin = ((r - 1.0) ** 2).astype(np.float32)                  # outboard side of an axis at R = 1
+        amp = np.exp(-((psin - 0.5) / 0.05) ** 2)
+        wave = np.sin(np.arange(6))[:, None] * amp[None, :]
+        d = {"m_r": r, "m_z": z, "m_psin": psin, "m_region": np.ones(len(r), int), "axis": np.array([1.0, 0.0]),
+             "steps": np.arange(6), "plane_a": wave, "plane_b": wave}
+        self.assertAlmostEqual(tmv.strongest_psin(d), 0.5, delta=0.03)
+
+    def test_movie_hud_has_three_panels_and_coloured_transparent_pixels(self) -> None:
+        from analysis.plot import torusmovie as tmv
+        _synthetic_basic(self.dir / "b.npz")
+        hud = tmv.HudPanel(str(self.dir / "b.npz"), g_scale=100)
+        self.assertEqual(len(hud.panels), 3)
+        img = hud.image(300, px=(320, 512))
+        self.assertEqual(img.shape, (512, 320, 4))
+        clear = img[..., 3] == 0
+        self.assertTrue(clear.any())
+        self.assertLess(img[..., :3][clear].mean(), 250)             # bled from the lines, not matplotlib's white
+        self.assertEqual(tmv._floor_1sig(18.6), 10.0)
+
+    def test_movie_credits_and_growth_onset(self) -> None:
+        cfile = self.dir / "c.yaml"
+        cfile.write_text("- scale: 1.5\n  lines: [A, 'B #1']\n- lines: [C]\n")
+        self.assertEqual(ar.read_credits(str(cfile)), [(["A", "B #1"], 1.5), (["C"], 1.0)])
+        _synthetic_basic(self.dir / "n001xx_basic.npz")
+        t = ar.Target("n001xx", "perlmutter", "/s/a", self.dir, "completed", "n001xx")
+        with patch.object(ar.Target, "data_dir", new=property(lambda s: self.dir)):
+            lo, hi = ar._growth_onset(t, ar.argparse.Namespace(offline=True), [])
+        amp = 1e-3 * np.exp(2.0e5 * np.arange(10, 401, 10) * 1e-7)
+        self.assertEqual((lo, hi), (int(np.arange(10, 401, 10)[np.argmax(amp >= 0.05 * amp.max())]), 400))
+
     def test_list_names_every_recipe(self) -> None:
         out = io.StringIO()
         with redirect_stdout(out):

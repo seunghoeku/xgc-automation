@@ -22,7 +22,11 @@ option here instead.
 | Wall / divertor heat load: power by species, q_par at each strike point, Eich lambda_q and S | `xgc-analyze heatload <id> [--window LO:HI]` | heatdiag2 |
 | Frequencies on flux surfaces, n-f map at the outboard midplane, propagation direction | `xgc-analyze freq <id> --window LO:HI [--stride N]` | 3d in the window |
 | Which variables differ between two runs, and by how much | `xgc-analyze bpdiff <idA> <idB> [--step N] [--files F1,F2]` | non-step bp files |
+| One 3D picture of the turbulence on a cut-away torus (slides) | `xgc-analyze torus <id> [--step N] [--view AZ,EL] [--title T]` | one 3d file |
+| A torus movie for a talk: growth, zoom, 1D HUD, credit card | `uv run --extra analysis3d xgc-analyze movie <id> [--label ID=TEXT] [--credits YAML]` | 3d in the step range, basic |
 
+`torus` and `movie` draw with pyvista (`uv sync --extra analysis3d`); `torus`
+renders on the machine when it has `analysis.render_python`, `movie` renders here.
 `xgc-analyze list` prints the same list; `xgc-analyze <recipe> -h` the options.
 `er`, `flux`, `plane` and `compare` take several ids and overlay them; `basic`,
 `modes`, `heatload` and `freq` treat each id separately. `state` and `bpdiff`
@@ -47,6 +51,28 @@ recipes are in `analysis/cases/`; one-offs of the past are in the catalog under
 - `modes --surfaces`, `flux --psi LO:HI`, `plane --field/--plane/--count`: see `-h`.
 - `--machine`, `--remote-dir`: for a directory the catalog does not know.
 
+## Movie (`movie`)
+
+Defaults make a 16:9, 24 fps H.264 mp4 that plays in PowerPoint and Keynote. Shots: top view
+with the 3D separatrix (0-1 s), camera descends (1-6 s) while the separatrix fades (5-7 s), the
+steps play at 4 frames each, the camera pans to the right cut plane and zooms, then zooms about
+one fixed point onto the outboard midplane at the psi_N of the strongest turbulence (no sideways
+sway), holds still while time runs on; the HUD (heat flow ion/electron, electron particle flow,
+ExB shear vs psi_N; from the basic reduction) fades in 1.5 s before the first zoom ends; last
+frame 1 s, then a 1 s cross-fade to the credit card (`--credits`, 5 s).
+
+- Step range: from where the n != 0 potential reaches 5 % of its maximum (the growth becomes
+  visible) to the last 3D file; at most `--max-steps` 160 files (the stride is raised). Another
+  `--max-steps` for the same range needs `--refresh`.
+- `--lowpass 150`: Gaussian time low-pass (kHz) of the cut planes outside the separatrix, tapered
+  in over psi_N 0.97-1.0; total-f SOL noise otherwise flickers from frame to frame. 0 = off.
+- `--preview 20,28`: single PNG frames at those movie times, to check framing in seconds.
+- `--label ID='TCV #69271'` fills `{label}` of the title; `--zoom-psin`, `--hud-from`,
+  `--frames-per-step`, `--size` override the automatic choices.
+- Credits: YAML list of `{lines: [...], scale: S}`; example `analysis/cases/n716pe_movie_credits.yaml`.
+  The n716pe movie: `movie n716pe --steps 500:1800 --label "n716pe=TCV #69271" --zoom-psin 0.4
+  --credits analysis/cases/n716pe_movie_credits.yaml`.
+
 ## Where things go
 
 | What | Where |
@@ -55,7 +81,7 @@ recipes are in `analysis/cases/`; one-offs of the past are in the catalog under
 | npz, PNG | data directory, `runs/<class>/<first run_id>/summaries/` |
 | numbers JSON (with digest, command, commit) | catalog, same relative path; committed by the tool |
 
-Names: `<id>_<recipe>[_args].npz`, `<id>_basic_g<last gstep>[_wLO-HI]*.png|json`,
+Names: `<id>_<recipe>[_args].npz`, `<id>_movie_gLO-HI[_name].mp4` (+ `_last.png`, `_card.png`), `<id>_basic_g<last gstep>[_wLO-HI]*.png|json`,
 `<id>_modes_wLO-HI*`, and `cmp_|er_|flux_|plane_<id>_<id>...` under the first id.
 
 ## Definitions (fixed in `lib/basicdata.py`; do not re-derive)

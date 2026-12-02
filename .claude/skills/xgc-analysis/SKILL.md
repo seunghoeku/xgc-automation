@@ -1,6 +1,6 @@
 ---
 name: xgc-analysis
-description: Analyze an XGC simulation with the xgc-analyze recipes instead of writing a script - run state, basic profiles/Er/turbulence, run-to-run comparison, toroidal/poloidal mode structure and physical n, transport by channel from f3d, Er maps and shear, poloidal-plane maps, wall heat load with Eich fit, frequency spectra, variable-by-variable diff of two runs. Use whenever the user asks how a run is doing, to look at / analyze / compare / plot results of a simulation id (n720pe, d0123po, ...), for growth rates, dominant mode numbers, heat flux, lambda_q, spectra, or before writing any reduce_*/plot_* script.
+description: Analyze an XGC simulation with the xgc-analyze recipes instead of writing a script - run state, basic profiles/Er/turbulence, run-to-run comparison, toroidal/poloidal mode structure and physical n, transport by channel from f3d, Er maps and shear, poloidal-plane maps, wall heat load with Eich fit, frequency spectra, variable-by-variable diff of two runs, 3D torus pictures and torus movies for talks. Use whenever the user asks how a run is doing, to look at / analyze / compare / plot results of a simulation id (n720pe, d0123po, ...), for growth rates, dominant mode numbers, heat flux, lambda_q, spectra, a 3D picture or movie of the turbulence, or before writing any reduce_*/plot_* script.
 ---
 
 # XGC analysis with `xgc-analyze`
@@ -39,6 +39,8 @@ and prints a **text digest**. Run it from the xgc-automation checkout:
 | Divertor / wall heat load, lambda_q | `heatload <id> [--window LO:HI]` |
 | Frequencies, n-f dispersion, propagation direction | `freq <id> --window LO:HI [--stride N]` |
 | Why do two runs differ: which variables, by how much | `bpdiff <idA> <idB> [--step N]` |
+| 3D picture of the turbulence on a cut-away torus | `torus <id> [--step N]` |
+| Torus movie for a talk (camera walk, zoom, 1D HUD, credits) | `movie <id> [--label ID=TEXT] [--credits YAML] [--preview S1,S2]` (needs `--extra analysis3d`) |
 
 `xgc-analyze <recipe> -h` lists the options; `analysis/README.md` has the
 definitions (temperature, flows, Er, amplitudes, remap, PSD normalisation) and

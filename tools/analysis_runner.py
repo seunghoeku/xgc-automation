@@ -80,6 +80,14 @@ RECIPES: dict[str, dict[str, str]] = {
         "what": "frequency spectra on flux surfaces (LFS/HFS), n-f map at the outboard midplane, propagation direction",
         "reads": "xgc.3d.* in the window (whole field per sample: use --stride)",
     },
+    "torus": {
+        "what": "cut-away 3D torus rendering of the n != 0 field at one step (field-aligned interpolation between planes)",
+        "reads": "one xgc.3d file, mesh (theta, qsafety); needs pyvista locally (--extra analysis3d)",
+    },
+    "movie": {
+        "what": "torus movie for slides: camera walk, turbulence growing, zoom to the outboard midplane, 1D HUD (heat/particle flow, ExB shear), credit card",
+        "reads": "xgc.3d.* in the step range (n != 0 field on the cut planes and a few flux surfaces), basic reduction; renders locally (--extra analysis3d)",
+    },
     "bpdiff": {
         "what": "two runs variable by variable: which ADIOS2 variables differ and by how much (no figures)",
         "reads": "non-step xgc.*.bp of both runs (last step); --step N adds the per-step files",
@@ -134,8 +142,14 @@ def resolve(rid: str, machine: str | None = None, remote_dir: str | None = None)
 
 
 # ---- remote side ---------------------------------------------------------------
-def remote_reduce(t: Target, script: str, out_name: str | None, extra: list[str], timeout: float) -> dict[str, Any]:
-    """Copy one reducer next to the run and execute it; return its JSON receipt."""
+def remote_reduce(t: Target, script: str, out_name: str | None, extra: list[str], timeout: float,
+                  ship: tuple[str, ...] = (), python_key: str = "python") -> dict[str, Any]:
+    """Copy one reducer next to the run and execute it; return its JSON receipt.
+
+    ``ship`` names further files of analysis/reduce/ the script imports;
+    ``python_key`` selects the interpreter from the machine's ``analysis``
+    block (``render_python`` for scripts that draw with pyvista).
+    """
     if not t.machine or not t.remote_dir:
         raise AnalysisError(f"{t.rid}: no machine / remote directory in the catalog; pass --machine and --remote-dir")
     policy = da.analysis_execution_policy(da.FILE_ACCESS_DOMINANT, timeout)
@@ -144,10 +158,10 @@ def remote_reduce(t: Target, script: str, out_name: str | None, extra: list[str]
     cfg = m.get_machine(t.machine)
     host = ssh.host_for(cfg)
     analysis = cfg.get("analysis") or {}
-    python = analysis.get("python", "python3")
+    python = analysis.get(python_key) or analysis.get("python", "python3")
     wdir = f"{t.remote_dir.rstrip('/')}/{REMOTE_SUBDIR}"
     ssh.mkdir_p(host, wdir)
-    for name in ("xgcred.py", script):
+    for name in ("xgcred.py", script, *ship):
         ssh.write_file(host, f"{wdir}/{name}", (REDUCE_DIR / name).read_text(encoding="utf-8"))
     argv = [python, f"{wdir}/{script}", t.remote_dir]
     if out_name:
@@ -164,8 +178,12 @@ def remote_reduce(t: Target, script: str, out_name: str | None, extra: list[str]
     return receipt
 
 
+# reducers that import further files of analysis/reduce/
+SHIP: dict[str, tuple[str, ...]] = {"torus": ("torusrender.py",), "torusmovie": ("torusrender.py",)}
+
+
 def fetch_npz(t: Target, recipe: str, extra: list[str], timeout: float, tag: str = "") -> dict[str, Any]:
-    receipt = remote_reduce(t, f"{recipe}.py", t.npz(recipe, tag).name, extra, timeout)
+    receipt = remote_reduce(t, f"{recipe}.py", t.npz(recipe, tag).name, extra, timeout, ship=SHIP.get(recipe, ()))
     if receipt["bytes"] > MAX_PULL_BYTES:
         raise AnalysisError(f"{t.rid}: reduction is {receipt['bytes']} bytes, above the {MAX_PULL_BYTES} pull ceiling")
     local = t.npz(recipe, tag)
@@ -460,6 +478,166 @@ def run_freq(args: argparse.Namespace) -> int:
     return 0
 
 
+def _busiest_step(t: Target, args: argparse.Namespace, notes: list[str]) -> int:
+    """gstep at which the n != 0 potential is largest in psi_N 0.9-1.0, from the basic reduction."""
+    import numpy as np
+
+    from analysis.lib.basicdata import Basic
+
+    if t.npz("basic").exists():      # any existing reduction is enough to pick a step: do not re-read the series
+        notes.append(f"{t.rid}: step picked from the local basic reduction")
+    else:
+        notes.append(ensure(t, "basic", args))
+    b = Basic(t.npz("basic"), rid=t.rid)
+    if not b.has3d:
+        raise AnalysisError(f"{t.rid}: the basic reduction has no 3D series to pick a step from; pass --step")
+    bp = b.d["bin_psin"]
+    sel = (bp >= 0.9) & (bp <= 1.0)
+    amp = np.sqrt((b.d["t3_dphi_rms_bin"][:, sel] ** 2).mean(axis=1))
+    step = int(b.d["t3_gstep"][int(np.argmax(amp))])
+    notes.append(f"{t.rid}: step {step} chosen (largest n != 0 potential in psi_N 0.9-1.0, {amp.max():.3g} V rms)")
+    return step
+
+
+def run_torus(args: argparse.Namespace) -> int:
+    """Render on the machine when it has ``analysis.render_python`` (pyvista + off-screen VTK), else locally."""
+    labels = _labels(args)
+    for t in _targets(args):
+        notes: list[str] = []
+        step = args.step if args.step is not None else _busiest_step(t, args, notes)
+        rtag = f"_{args.field}_g{step}"
+        tag = f"{t.rid}_torus{rtag}" + (f"_{args.name}" if args.name else "")
+        label = _label(t.rid, labels)
+        opts = dict(surfaces=tuple(float(x) for x in args.surfaces.split(",")), cut=args.cut, sub=args.sub, clim=args.clim,
+                    view=tuple(float(x) for x in args.view.split(",")), psi_max=args.psi_max, style=args.style,
+                    fade=args.fade, zoom=args.zoom, colorbar=args.colorbar,
+                    surface_opacity=args.surface_opacity, size=tuple(int(x) for x in args.size.split(",")), title=args.title)
+        remote = bool(t.machine and ((m.get_machine(t.machine).get("analysis") or {}).get("render_python"))) and not args.local
+        if remote:
+            extra = ["--render", "--step", str(step), "--field", args.field, "--rid", t.rid, "--label", label,
+                     "--surfaces", args.surfaces, "--cut", str(args.cut), "--sub", str(args.sub), f"--view={args.view}"]
+            extra += (["--clim", str(args.clim)] if args.clim else []) + (["--psi-max", str(args.psi_max)] if args.psi_max else [])
+            extra += ["--style", args.style, "--fade", str(args.fade), "--zoom", str(args.zoom)]
+            extra += ["--colorbar"] if args.colorbar else []
+            extra += ["--surface-opacity", str(args.surface_opacity)]
+            extra += ["--size", args.size]
+            extra += ["--title", args.title] if args.title is not None else []
+            num = remote_reduce(t, "torus.py", f"{tag}.png", extra, args.timeout, ship=("torusrender.py",), python_key="render_python")
+            local = t.data_dir / f"{tag}.png"
+            local.parent.mkdir(parents=True, exist_ok=True)
+            ssh.pull(ssh.host_for(m.get_machine(t.machine)), num["out"], str(local))
+            notes.append(f"{t.rid}: rendered on {t.machine}, {num['bytes'] / 1e6:.1f} MB PNG pulled")
+            num["figures"] = [str(local)]
+            doc = _document("torus", {k: v for k, v in num.items() if k not in ("out", "bytes", "remote_work_dir")}, [])
+            json_path = t.summaries / f"{tag}.json"
+            save_numbers(json_path, tag, doc)
+            _report(doc, json_path, notes, False)
+            continue
+        try:
+            import pyvista  # noqa: F401
+        except ModuleNotFoundError as exc:
+            raise AnalysisError("local torus rendering needs pyvista: uv run --extra analysis3d xgc-analyze torus ... "
+                                "(or set analysis.render_python for the machine to render there)") from exc
+        from analysis.plot import torus as plot
+
+        notes.append(ensure(t, "torus", args, ["--step", str(step), "--field", args.field], rtag))
+        args.replot = True     # a rendering is cheap and its options (view, cut, colours) are not in the name
+        _finish("torus", tag, t, [t.npz("torus", rtag)],
+                lambda prefix: plot.make(t.rid, label, str(t.npz("torus", rtag)), prefix, **opts), args, notes)
+    return 0
+
+
+def _growth_onset(t: Target, args: argparse.Namespace, notes: list[str], frac: float = 0.05) -> tuple[int, int]:
+    """(first 3D step where the n != 0 potential reaches ``frac`` of its maximum, last 3D step), from basic."""
+    import numpy as np
+
+    if not t.npz("basic").exists() or (t.status not in SETTLED and not args.offline):
+        notes.append(ensure(t, "basic", args))
+    d = np.load(t.npz("basic"))
+    if "t3_gstep" not in d or not len(d["t3_gstep"]):
+        raise AnalysisError(f"{t.rid}: the basic reduction has no 3D series; pass --steps LO:HI")
+    g = d["t3_gstep"]
+    a = np.sqrt((d["t3_dphi_rms_bin"] ** 2).mean(axis=1))
+    lo = int(g[int(np.argmax(a >= frac * a.max()))])
+    notes.append(f"{t.rid}: movie from gstep {lo} (n != 0 potential at {100 * frac:.0f} % of its maximum) to {int(g.max())}")
+    return lo, int(g.max())
+
+
+def read_credits(path: str) -> list[tuple[list[str], float]]:
+    """Credit card text: YAML list of {lines: [...], scale: 1.0}, one entry per block (scale 1 = body size)."""
+    import yaml
+
+    blocks = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []
+    return [([str(x) for x in b["lines"]], float(b.get("scale", 1.0))) for b in blocks]
+
+
+def run_movie(args: argparse.Namespace) -> int:
+    """Reduce the step range on the machine, low-pass the SOL in time, render locally."""
+    try:
+        import pyvista  # noqa: F401
+    except ModuleNotFoundError as exc:
+        raise AnalysisError("the movie renders locally with pyvista: uv run --extra analysis3d xgc-analyze movie ...") from exc
+    import numpy as np
+
+    from analysis.plot import torusmovie as tmv
+
+    labels = _labels(args)
+    for t in _targets(args):
+        notes: list[str] = []
+        if args.steps:
+            lo, hi = _window(args.steps)
+        else:
+            lo, hi = _growth_onset(t, args, notes)
+        rtag = f"_g{lo}-{hi}" + (f"_s{args.stride}" if args.stride > 1 else "")
+        extra = ["--steps", f"{lo}:{hi}", "--surfaces", args.surfaces, "--cut", str(args.cut), "--field", args.field,
+                 "--stride", str(args.stride), "--max-steps", str(args.max_steps)]
+        notes.append(ensure(t, "torusmovie", args, extra, rtag))
+        src = t.npz("torusmovie", rtag)
+        if args.lowpass > 0:
+            filt = src.with_name(f"{src.stem}_tlp{args.lowpass:g}.npz")
+            if not filt.exists() or filt.stat().st_mtime < src.stat().st_mtime:
+                info = tmv.time_lowpass(str(src), str(filt), fc_khz=args.lowpass)
+                c = info["plane_a"]["step_to_step_corr"]
+                notes.append(f"{t.rid}: SOL time low-pass {args.lowpass:g} kHz on {info['nodes_filtered']} nodes, "
+                             f"step-to-step correlation {c[0]} -> {c[1]}")
+            src = filt
+        hud = None
+        if not args.no_hud:
+            if not t.npz("basic").exists():
+                notes.append(ensure(t, "basic", args))
+            hud = dict(basic=str(t.npz("basic")), g_scale=(lo + hi) // 2)
+        symbol = {"dpot": "δΦ", "apars": "δA∥"}.get(args.field, args.field)
+        title = args.title if args.title is not None else "{label}   " + symbol + "   t = {time_ms:.3f} ms"
+        tkeys = {"label": labels.get(t.rid, t.rid), "rid": t.rid}
+        card = read_credits(args.credits) if args.credits else None
+        opts = dict(fps=args.fps, frames_per_step=args.frames_per_step, size=tuple(int(x) for x in args.size.split(",")),
+                    zoom2_psin=args.zoom_psin, hud=hud, hud_from=args.hud_from, card=card, card_seconds=args.card_seconds,
+                    title_keys=tkeys)
+        tag = f"{t.rid}_movie{rtag}" + (f"_{args.name}" if args.name else "")
+
+        def make(prefix: str) -> dict[str, Any]:
+            if args.preview:
+                figs, last = [], {}
+                for sec in (float(x) for x in args.preview.split(",")):
+                    out = f"{prefix}_t{sec:g}s.png"
+                    last = tmv.make(str(src), out, title, snapshot_at=sec, **opts)
+                    figs.append(out)
+                return {"figures": figs, "digest": [f"{t.rid}: {len(figs)} preview frame(s) at {args.preview} s "
+                                                    f"(last: gstep {last['gstep']}, t = {last['time_ms']:.3f} ms)"]}
+            r = tmv.make(str(src), f"{prefix}.mp4", title, **opts)
+            figs = [r["poster"]] + ([f"{prefix}_card.png"] if card else [])
+            dig = [f"{t.rid}: {r['movie']}",
+                   f"  {r['seconds']} s, {r['frames']} frames at {r['fps']} fps, {r['size'][0]}x{r['size'][1]}; "
+                   f"gstep {r['steps'][0]}-{r['steps'][1]} (t = {r['time_ms'][0]:.3f}-{r['time_ms'][1]:.3f} ms)",
+                   f"  colour range +-{r['color_limit']:.3g} (98th percentile at gstep {r['reference_step']}); "
+                   f"zoom to psi_N {r['zoom2_psin']}" + (f"; HUD from {r['hud_from_s']} s" if hud else "")]
+            return {**{k: v for k, v in r.items() if k not in ("poster",)}, "figures": figs, "digest": dig}
+
+        args.replot = True     # rendering options are not in the name
+        _finish("movie", tag, t, [src], make, args, notes)
+    return 0
+
+
 def run_bpdiff(args: argparse.Namespace) -> int:
     if len(args.ids) != 2:
         raise AnalysisError("bpdiff takes exactly two simulation ids")
@@ -577,6 +755,59 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--surfaces", default="0.90,0.95,0.98,1.00,1.02", help="psi_N of the surfaces")
     p.add_argument("--fmax", type=float, default=None, metavar="KHZ", help="plot frequencies up to KHZ only (figures; numbers keep the full range)")
     p.set_defaults(fn=run_freq)
+
+    p = sub.add_parser("torus", help=RECIPES["torus"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--step", type=int, help="gstep to render (default: where the n != 0 potential is largest in psi_N 0.9-1.0)")
+    p.add_argument("--field", default="dpot")
+    p.add_argument("--surfaces", default="0.985", help="psi_N of the flux surfaces swept around the torus")
+    p.add_argument("--cut", type=float, default=0.75, help="fraction of the torus shown")
+    p.add_argument("--sub", type=int, default=8, help="interpolated positions between two stored planes")
+    p.add_argument("--clim", type=float, help="colour range +-CLIM (default: 99.5 percentile)")
+    p.add_argument("--view", default="0,32", metavar="AZ,EL", help="camera azimuth from the open side and elevation, degrees")
+    p.add_argument("--psi-max", type=float, help="drop mesh triangles beyond this psi_N from the cross-sections")
+    p.add_argument("--name", help="suffix of the output name, to keep several renderings")
+    p.add_argument("--style", choices=("dark", "light"), default="dark",
+                   help="dark: black background, weak values transparent, translucent planes; light: opaque on white")
+    p.add_argument("--fade", type=float, default=0.15, help="dark style: |v|/clim below which surfaces are fully transparent")
+    p.add_argument("--zoom", type=float, default=1.0, help="camera zoom (>1 closer)")
+    p.add_argument("--colorbar", action="store_true", help="draw the colour bar (off by default)")
+    p.add_argument("--size", default="2560,1440", metavar="W,H", help="image size in pixels (default 16:9 for slides)")
+    p.add_argument("--title", help="text at the top left; a template with {label} {rid} {gstep} {time_ms}, "
+                                   "e.g. 'TCV #69271   δΦ   {rid}   t = {time_ms:.3f} ms'; '' for none")
+    p.add_argument("--surface-opacity", type=float, default=0.9,
+                   help="dark style: opacity of the strongest values on the swept surfaces (lower = more see-through)")
+    p.add_argument("--local", action="store_true", help="pull the field and render here even if the machine can render")
+    p.set_defaults(fn=run_torus)
+
+    p = sub.add_parser("movie", help=RECIPES["movie"]["what"])
+    common(p)
+    reduction(p)
+    p.add_argument("--steps", metavar="LO:HI", help="gstep range (default: from where the n != 0 potential reaches "
+                                                      "5%% of its maximum, i.e. the visible growth, to the last 3D file)")
+    p.add_argument("--max-steps", type=int, default=160, help="raise the stride so that at most this many 3D files are "
+                                                               "read (160 = about 27 s of playback at 4 frames/step, 24 fps)")
+    p.add_argument("--field", default="dpot")
+    p.add_argument("--surfaces", default="0.55,0.65,0.75,0.85,0.92", help="psi_N of the swept flux surfaces")
+    p.add_argument("--cut", type=float, default=0.75, help="fraction of the torus shown")
+    p.add_argument("--lowpass", type=float, default=150.0, metavar="KHZ",
+                   help="time low-pass of the cut planes outside the separatrix (SOL noise flicker); 0 = off")
+    p.add_argument("--title", help="top-left text, template with {label} {rid} {gstep} {time_ms}; '' for none "
+                                   "(default '{label}   δΦ   t = {time_ms:.3f} ms'; --label ID='TCV #69271' sets {label})")
+    p.add_argument("--credits", metavar="YAML", help="closing credit card: list of {lines: [...], scale: S} "
+                                                     "(example analysis/cases/n716pe_movie_credits.yaml)")
+    p.add_argument("--card-seconds", type=float, default=5.0)
+    p.add_argument("--no-hud", action="store_true", help="no 1D board (heat flow, electron particle flow, ExB shear)")
+    p.add_argument("--hud-from", type=float, metavar="S", help="HUD fade-in time (default 1.5 s before the first zoom ends)")
+    p.add_argument("--zoom-psin", type=float, help="psi_N of the final close-up on the outboard midplane "
+                                                   "(default: centroid of the strongest turbulence)")
+    p.add_argument("--fps", type=int, default=24)
+    p.add_argument("--frames-per-step", type=int, default=4, help="frames per 3D output (higher = slower growth)")
+    p.add_argument("--size", default="1920,1080", metavar="W,H")
+    p.add_argument("--preview", metavar="S1,S2", help="render single frames at these movie times (seconds) instead of the movie")
+    p.add_argument("--name", help="suffix of the output name, to keep several versions")
+    p.set_defaults(fn=run_movie)
 
     p = sub.add_parser("bpdiff", help=RECIPES["bpdiff"]["what"])
     common(p)

@@ -34,6 +34,14 @@ analysis = [
     "numpy>=1.26",
     "matplotlib>=3.8",
 ]
+# 3D torus rendering (xgc-analyze torus): pyvista on top of the analysis extra.
+analysis3d = [
+    "numpy>=1.26",
+    "matplotlib>=3.8",
+    "pyvista>=0.44",
+    "imageio>=2.31",
+    "imageio-ffmpeg>=0.5",
+]
 
 [project.scripts]
 xgc-remote-gui = "tools.remote_gui:main"
