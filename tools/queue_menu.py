@@ -96,14 +96,34 @@ def job_lines(job: dict[str, Any], *, finished: bool = False) -> list[str]:
     return lines
 
 
+def action(argv: list[str], *, terminal: bool = False, refresh: bool = True) -> str:
+    """SwiftBar parameters that run ``argv`` when the item is clicked."""
+    parts = [f'bash="{argv[0]}"']
+    parts += [f'param{i}="{arg}"' for i, arg in enumerate(argv[1:], start=1)]
+    parts.append(f"terminal={'true' if terminal else 'false'}")
+    if refresh:
+        parts.append("refresh=true")
+    return " ".join(parts)
+
+
 def render(snapshots: list[dict[str, Any]], *, history_limit: int = 5,
-           now: datetime | None = None, stale_after_seconds: int = 1200) -> str:
+           now: datetime | None = None, stale_after_seconds: int = 1200,
+           refreshing: set[str] | frozenset[str] = frozenset(),
+           connect: dict[str, str] | None = None,
+           poll_argv: list[str] | None = None) -> str:
+    """The menu. ``poll_argv`` (a one-off poll command) adds "Poll now" items;
+    ``connect`` maps an unreachable MFA machine to the ssh alias a human logs
+    in with; ``refreshing`` lists machines a background poll is running for."""
+    connect = connect or {}
     now = now or datetime.now().astimezone()
-    running = pending = warnings = 0
+    running = pending = warnings = unseen = 0
     for snapshot in snapshots:
         if (snapshot.get("connection", "ok") != "ok"
                 or stale(snapshot, now, after_seconds=stale_after_seconds)):
             warnings += 1
+            # Not counted as running/pending, but not gone either: say so, or
+            # "Running 0 · Pending 0" reads as an empty queue.
+            unseen += len(snapshot.get("jobs") or {})
             continue
         for job in snapshot.get("jobs", {}).values():
             running += job.get("state") == sched.RUNNING
@@ -111,6 +131,8 @@ def render(snapshots: list[dict[str, Any]], *, history_limit: int = 5,
     title = f"HPC · Running {running} · Pending {pending}"
     if warnings:
         title += f" · ⚠ {warnings}"
+    if unseen:
+        title += f" (+{unseen})"  # explained in the footer
     lines = [title, "---"]
     for snapshot in snapshots:
         unavailable = snapshot.get("connection", "ok") != "ok"
@@ -123,14 +145,25 @@ def render(snapshots: list[dict[str, Any]], *, history_limit: int = 5,
         lines.append(
             f"{connection_icon}{state_prefix}{clean(snapshot['machine'])} · {checked}"
         )
+        machine = snapshot["machine"]
         if unavailable:
             lines.append(f"--Connection unavailable: {clean(snapshot.get('detail', '?'))}")
+            if machine in refreshing:
+                lines.append("--🔄 Session is back · polling now")
+            elif machine in connect:
+                lines.append(f"--Connect in Terminal (ssh {clean(connect[machine])}) | "
+                             + action(["/usr/bin/ssh", connect[machine]],
+                                      terminal=True, refresh=False))
+                lines.append("--After you log in, it is polled within 30 s")
         elif old:
             lines.append("--Update overdue · last known state")
         if snapshot.get("note"):
             lines.append(f"--{clean(snapshot['note'])}")
         jobs = sorted(snapshot.get("jobs", {}).values(),
                       key=lambda j: (j.get("state") != sched.RUNNING, str(j.get("job_id"))))
+        if poll_argv:
+            lines.append(f"--Poll {clean(machine)} now | "
+                         + action([*poll_argv, "--machine", machine]))
         lines.append("--Last known queue" if unavailable or old else "--Current queue")
         if not jobs:
             lines.append("--No jobs" if snapshot.get("polled_at") else "--No cached data")
@@ -140,6 +173,11 @@ def render(snapshots: list[dict[str, Any]], *, history_limit: int = 5,
         lines.append(f"--Recent departures / unconfirmed ({len(recent)})")
         for job in recent:
             lines.extend(job_lines(job, finished=True))
-    lines.extend(["---", "Polling: separate timer · menu refresh: 30s",
-                  "Refresh cached view | refresh=true"])
+    lines.append("---")
+    if unseen:
+        lines.append(f"(+{unseen}) job(s) on unreachable machines, last known")
+    lines.append("Polling: separate timer · menu refresh: 30s")
+    if poll_argv:
+        lines.append("Poll all machines now | " + action(poll_argv))
+    lines.append("Refresh cached view | refresh=true")
     return "\n".join(lines)

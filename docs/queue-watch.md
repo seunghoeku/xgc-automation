@@ -228,6 +228,34 @@ in the standalone package, are marked stale. Neither is counted
 in the menu bar's live running/pending totals. Snapshot writes are atomic so a
 menu refresh cannot read a half-written JSON file.
 
+## Going blind, coming back
+
+A machine skipped for a dead session keeps its last snapshot, so its jobs are
+neither live nor gone. Three things keep that from reading as an empty queue:
+
+- **One banner per transition** ("XGC queue: watch coverage"): when a machine
+  that had jobs in its last snapshot stops being pollable, and when it is
+  polled again (`RECONNECTED, watching again` in the log). Staying blind
+  raises nothing further. An idle machine going blind is not announced.
+- **Counts**: the poll summary adds `N more on unreachable machines (last
+  known)`, each skipped machine's line says `[N job(s) unwatched, last seen
+  ...]`, and the menu title adds `(+N)`, explained in the menu footer.
+- **Refresh on reconnect** (checkout plugin, `--auto-refresh`): each 30 s menu
+  render checks, locally only (certificate window or `ssh -O check`), whether
+  a skipped machine's session is back, and if so starts a background poll of
+  that machine at once instead of waiting for the timer. Debounced to one
+  start per machine per three minutes (`auto-refresh-<machine>` markers in the
+  cache directory).
+
+Menu actions (checkout plugin): **Connect in Terminal** under an unreachable
+MFA machine opens `ssh <alias>` for the human to authenticate (the session
+then becomes the ControlMaster the poller reuses); **Poll <machine> now** and
+**Poll all machines now** run a one-off poll. Those polls append to the
+launchd log (`--append-log`, default `~/Library/Logs/xgc-queue-watch.log`,
+override with `XGC_QUEUE_WATCH_LOG`), and every poll takes a lock
+(`poll.lock`), so a menu poll and the timer never diff against the same
+snapshot at once.
+
 ## Checkout log rotation
 
 Logs land in `~/Library/Logs/xgc-queue-watch.log`, and at a ten-minute cadence

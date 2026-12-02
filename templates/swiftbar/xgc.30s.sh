@@ -14,4 +14,6 @@ if ! cd -- "$ROOT" || [ ! -x "$ROOT/.venv/bin/python" ]; then
     echo 'Repository or .venv unavailable. Set XGC_AUTOMATION_ROOT.'
     exit 0
 fi
-exec "$ROOT/.venv/bin/python" -m tools.queue_watch --swiftbar --history-limit 5
+# --auto-refresh: when a skipped machine's ssh session is back (local check),
+# poll it in the background at once instead of waiting for the timer.
+exec "$ROOT/.venv/bin/python" -m tools.queue_watch --swiftbar --auto-refresh --history-limit 5

@@ -544,6 +544,95 @@ class WatchManyTests(unittest.TestCase):
         self.assertEqual(saved["connection"], "skipped")
 
 
+class CoverageAlertTests(unittest.TestCase):
+    """A machine with jobs going unwatched, and coming back, is a transition
+    worth one banner; staying blind is not."""
+
+    setUp = WatchManyTests.setUp
+    _run = WatchManyTests._run
+
+    def _seed(self, machine: str, connection: str = "ok") -> None:
+        queue_watch.save_state(Path(self.tmp.name) / f"{machine}.json", {
+            "machine": machine, "polled_at": "2026-12-02T15:06:00-05:00",
+            "connection": connection, "jobs": {"7": job("7", sched.PENDING)},
+            "recent_finished": []})
+
+    def _titles(self, notified) -> list[str]:
+        return [c.args[0] for c in notified.call_args_list]
+
+    def test_going_blind_with_jobs_notifies_once(self) -> None:
+        self._seed("aurora")
+        payload, notified = self._run({"aurora": False})
+        self.assertEqual(payload["unwatched"], 1)
+        self.assertIn("XGC queue: watch coverage", self._titles(notified))
+        self.assertIn("1 job(s) no longer watched", notified.call_args.args[1])
+        _, notified = self._run({"aurora": False})
+        self.assertNotIn("XGC queue: watch coverage", self._titles(notified))
+
+    def test_idle_machine_going_blind_is_quiet(self) -> None:
+        queue_watch.save_state(Path(self.tmp.name) / "stellar.json",
+                               {"machine": "stellar", "connection": "ok", "jobs": {}})
+        payload, notified = self._run({"stellar": False})
+        self.assertEqual(payload["unwatched"], 0)
+        notified.assert_not_called()
+
+    def test_reconnecting_is_reported(self) -> None:
+        self._seed("aurora", connection="skipped")
+        payload, notified = self._run({"aurora": True}, {"7": job("7", sched.PENDING)})
+        self.assertTrue(payload["machines"][0]["changes"][0].startswith("RECONNECTED"))
+        self.assertIn("XGC queue: watch coverage", self._titles(notified))
+
+    def test_summary_counts_jobs_on_unreachable_machines(self) -> None:
+        self._seed("aurora")
+        payload, _ = self._run({"aurora": False, "polaris": True}, {})
+        with redirect_stdout(io.StringIO()) as out:
+            queue_watch._print_report(payload, always_report=True)
+        self.assertIn("1 more on unreachable machines", out.getvalue())
+        self.assertIn("[1 job(s) unwatched", out.getvalue())
+
+
+class AutoRefreshTests(unittest.TestCase):
+    NOW = datetime.fromisoformat("2026-12-02T15:40:00-05:00")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = patch.object(queue_watch, "STATE_DIR", Path(self.tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_back_session_starts_one_debounced_poll(self) -> None:
+        snapshots = {"aurora": {"connection": "skipped"}, "perlmutter": {"connection": "ok"},
+                     "stellar": {"connection": "skipped"}}
+        started: list[list[str]] = []
+        with patch.object(queue_watch, "locally_ready", side_effect=lambda m: m == "aurora"):
+            got = queue_watch.auto_refresh(snapshots, now=self.NOW, start=started.append)
+            self.assertEqual(got, {"aurora"})
+            self.assertEqual(started, [["aurora"]])
+            again = queue_watch.auto_refresh(
+                snapshots, now=self.NOW + timedelta(seconds=30), start=started.append)
+            self.assertEqual(again, {"aurora"})
+            self.assertEqual(len(started), 1)
+            queue_watch.auto_refresh(
+                snapshots, now=self.NOW + timedelta(minutes=4), start=started.append)
+            self.assertEqual(len(started), 2)
+
+    def test_menu_offers_connect_and_poll_actions(self) -> None:
+        snapshot = {"machine": "aurora", "connection": "skipped", "detail": "no session",
+                    "polled_at": self.NOW.isoformat(), "jobs": {}}
+        text = queue_menu.render([snapshot], now=self.NOW, connect={"aurora": "aurora"},
+                                 poll_argv=["/py", "-m", "tools.queue_watch"])
+        self.assertIn('Connect in Terminal (ssh aurora) | bash="/usr/bin/ssh" '
+                      'param1="aurora" terminal=true', text)
+        self.assertIn('Poll aurora now | bash="/py" param1="-m" param2="tools.queue_watch" '
+                      'param3="--machine" param4="aurora" terminal=false refresh=true', text)
+        self.assertIn("Poll all machines now |", text)
+        busy = queue_menu.render([snapshot], now=self.NOW, connect={"aurora": "aurora"},
+                                 refreshing={"aurora"})
+        self.assertIn("Session is back", busy)
+        self.assertNotIn("Connect in Terminal", busy)
+
+
 class MenuTests(unittest.TestCase):
     NOW = datetime.fromisoformat("2026-09-16T12:00:00-04:00")
 
@@ -557,7 +646,10 @@ class MenuTests(unittest.TestCase):
              "jobs": {"3": job("3", sched.PENDING)}},
         ]
         rendered = queue_menu.render(snapshots, now=self.NOW)
-        self.assertEqual(rendered.splitlines()[0], "HPC · Running 1 · Pending 0 · ⚠ 2")
+        # Jobs on blind machines are not counted as live, but are not hidden.
+        self.assertEqual(rendered.splitlines()[0],
+                         "HPC · Running 1 · Pending 0 · ⚠ 2 (+2)")
+        self.assertIn("(+2) job(s) on unreachable machines", rendered)
         self.assertIn("Connection unavailable: expired", rendered)
         self.assertIn("Last known queue", rendered)
 

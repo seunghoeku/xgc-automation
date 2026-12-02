@@ -31,6 +31,8 @@ sshproxy certificate, an MFA session) and polls whatever else it can.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import platform
@@ -40,7 +42,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 from . import machines as machine_config
 from . import scheduler as sched
@@ -470,6 +472,120 @@ def watch(
     }
 
 
+def _first_sentence(text: str, limit: int = 120) -> str:
+    head = str(text).split(". ")[0].split(" (")[0]
+    return head[:limit]
+
+
+# One poll at a time: the launchd timer, a menu "Poll now" and an automatic
+# refresh after reconnecting can coincide, and each diffs against the same
+# snapshot. A waiting poll simply runs after the current one.
+POLL_LOCK = "poll.lock"
+
+
+@contextlib.contextmanager
+def poll_lock() -> Iterator[None]:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / POLL_LOCK, "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+# Where background polls started from the menu write their report: the same
+# file the launchd agent logs to, so there is one record of every poll.
+DEFAULT_LOG = Path("~/Library/Logs/xgc-queue-watch.log")
+LOG_ENV = "XGC_QUEUE_WATCH_LOG"
+
+# After an automatic refresh is started for a machine, do not start another
+# for this long, whatever the poll's outcome.
+AUTO_REFRESH_DEBOUNCE = timedelta(minutes=3)
+
+
+def log_path() -> Path:
+    return Path(os.path.expanduser(os.environ.get(LOG_ENV) or str(DEFAULT_LOG)))
+
+
+def locally_ready(machine: str) -> bool:
+    """Whether a skipped machine looks pollable again, from local checks only.
+
+    The menu renders every 30 s, so this must not touch the network: it is
+    ``probe`` without the command-channel round trip (a certificate inside
+    its validity window, or a live ControlMaster socket). The real probe still
+    runs in the poll it triggers.
+    """
+    try:
+        cfg = machine_config.get_machine(machine)
+        sched.get_scheduler(cfg)
+        _user_for(machine, cfg)
+        ssh.connection_options(ssh.host_for(cfg))
+    except (KeyError, sched.SchedulerError, QueueWatchError, ssh.SSHError):
+        return False
+    return True
+
+
+def connect_alias(machine: str) -> str | None:
+    """The ssh alias a human logs in with to restore an MFA session, if any."""
+    try:
+        target = ssh.host_for(machine_config.get_machine(machine))
+    except (KeyError, ssh.SSHError):
+        return None
+    if target.is_local or target.auth_method in {"sshproxy", "key"}:
+        return None  # certificate/key machines are refreshed another way
+    return target.host
+
+
+def poll_command(machines: Sequence[str] = ()) -> list[str]:
+    """argv of a one-off poll that appends its report to the shared log."""
+    argv = [sys.executable, "-m", "tools.queue_watch", "--append-log", str(log_path())]
+    for machine in machines:
+        argv += ["--machine", machine]
+    return argv
+
+
+def start_background_poll(machines: Sequence[str]) -> None:
+    subprocess.Popen(  # detached: the menu render must return at once
+        poll_command(machines), cwd=PROJECT_ROOT, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+
+
+def auto_refresh(snapshots: dict[str, dict[str, Any]], *,
+                 now: datetime | None = None,
+                 start: Any = None) -> set[str]:
+    """Poll, in the background, machines that were skipped but are back.
+
+    Returns the machines a refresh is running (or was just started) for, so
+    the menu can say so. Debounced per machine through a marker file.
+    """
+    now = now or _now()
+    start = start or start_background_poll
+    refreshing: set[str] = set()
+    for machine, snapshot in snapshots.items():
+        if snapshot.get("connection", "ok") == "ok":
+            continue
+        marker = STATE_DIR / f"auto-refresh-{machine}"
+        try:
+            started = datetime.fromisoformat(marker.read_text().strip())
+        except (OSError, ValueError):
+            started = None
+        if started and now - started < AUTO_REFRESH_DEBOUNCE:
+            refreshing.add(machine)
+            continue
+        if not locally_ready(machine):
+            continue
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            marker.write_text(now.isoformat())
+            start([machine])
+        except OSError:
+            continue
+        refreshing.add(machine)
+    return refreshing
+
+
 def watch_many(
     machines: Sequence[str],
     *,
@@ -487,19 +603,29 @@ def watch_many(
     """
     results: list[dict[str, Any]] = []
     changes: list[str] = []
+    # Transitions only, so each lands in one banner: a machine with jobs in
+    # flight going unwatched, and coming back.
+    alerts: list[str] = []
 
     for machine in machines:
         state_file = (state_files or {}).get(machine)
         path = state_file or state_path(machine)
+        previous = load_state(path)
+        was_watched = previous.get("connection", "ok") == "ok"
+        unwatched = len(previous.get("jobs") or {})
         status = probe(machine)
         if not status["pollable"]:
-            save_state(path, {**load_state(path), "machine": machine,
+            save_state(path, {**previous, "machine": machine,
                              "checked_at": _now().isoformat(),
                              "connection": "skipped", "detail": status["detail"]})
             results.append(
                 {"machine": machine, "polled_at": _now().isoformat(),
-                 "skipped": status["detail"]}
+                 "skipped": status["detail"], "unwatched": unwatched,
+                 "last_seen": previous.get("polled_at")}
             )
+            if was_watched and unwatched:
+                alerts.append(f"{machine}: {unwatched} job(s) no longer watched -- "
+                              f"{_first_sentence(status['detail'])}")
             continue
 
         try:
@@ -516,10 +642,18 @@ def watch_many(
                              "connection": "error", "detail": str(error)})
             results.append(
                 {"machine": machine, "polled_at": _now().isoformat(),
-                 "error": str(error)}
+                 "error": str(error), "unwatched": unwatched,
+                 "last_seen": previous.get("polled_at")}
             )
+            if was_watched and unwatched:
+                alerts.append(f"{machine}: {unwatched} job(s) no longer watched -- "
+                              f"{_first_sentence(str(error))}")
             continue
 
+        if previous and not was_watched:
+            line = f"RECONNECTED, watching again ({payload['queued']} queued)"
+            payload["changes"].insert(0, line)
+            alerts.append(f"{machine}: reconnected ({payload['queued']} queued)")
         results.append(payload)
         changes.extend(f"{machine}: {line}" for line in payload["changes"])
 
@@ -527,15 +661,21 @@ def watch_many(
     skipped = [r for r in results if "skipped" in r]
     failed = [r for r in results if "error" in r]
 
-    if changes and send_notification:
-        label = polled[0]["machine"] if len(polled) == 1 else "queues"
-        notify(f"XGC queue: {label}", "; ".join(changes)[:500])
+    if send_notification:
+        if alerts:
+            notify("XGC queue: watch coverage", "; ".join(alerts)[:500])
+        other = [c for c in changes if "RECONNECTED" not in c]
+        if other:
+            label = polled[0]["machine"] if len(polled) == 1 else "queues"
+            notify(f"XGC queue: {label}", "; ".join(other)[:500])
 
     return {
         "polled_at": _now().isoformat(),
         "machines": results,
         "changes": changes,
         "queued": sum(r["queued"] for r in polled),
+        "unwatched": sum(r.get("unwatched", 0) for r in skipped + failed),
+        "alerts": alerts,
         "polled": [r["machine"] for r in polled],
         "skipped": [r["machine"] for r in skipped],
         "failed": [r["machine"] for r in failed],
@@ -561,11 +701,15 @@ def _print_machine(payload: dict[str, Any], *, always_report: bool) -> None:
     stamp = payload["polled_at"]
     machine = payload["machine"]
 
+    blind = ""
+    if payload.get("unwatched"):
+        blind = (f" [{payload['unwatched']} job(s) unwatched, last seen "
+                 f"{payload.get('last_seen') or '?'}]")
     if "skipped" in payload:
-        print(f"[{stamp}] {machine}: skipped -- {payload['skipped']}")
+        print(f"[{stamp}] {machine}: skipped{blind} -- {payload['skipped']}")
         return
     if "error" in payload:
-        print(f"[{stamp}] {machine}: error: {payload['error']}")
+        print(f"[{stamp}] {machine}: error{blind}: {payload['error']}")
         return
 
     if not payload["changes"] and not always_report:
@@ -597,6 +741,8 @@ def _print_report(payload: dict[str, Any], *, always_report: bool) -> None:
             f"[{payload['polled_at']}] {len(payload['polled'])} polled, "
             f"{len(payload['skipped'])} skipped, {len(payload['failed'])} failed; "
             f"{payload['queued']} job(s) queued in total"
+            + (f"; {payload['unwatched']} more on unreachable machines (last known)"
+               if payload.get("unwatched") else "")
         )
 
 
@@ -659,6 +805,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="render cached state for SwiftBar without SSH or writes")
     parser.add_argument("--history-limit", type=int, default=HISTORY_LIMIT,
                         help="recent departed jobs per machine (default: 5)")
+    parser.add_argument("--append-log", metavar="PATH",
+                        help="append the report to PATH instead of stdout "
+                             "(polls started from the menu)")
+    parser.add_argument("--auto-refresh", action="store_true",
+                        help="with --swiftbar: start a background poll for a skipped "
+                             "machine whose session is back (local checks only)")
     args = parser.parse_args(argv)
 
     if args.log_rotation_days < 1:
@@ -677,19 +829,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.swiftbar:
         from .queue_menu import render
-        print(render([load_state((state_files or {}).get(m, state_path(m)))
-                      | {"machine": m} for m in machines],
-                     history_limit=args.history_limit))
+        snapshots = {m: load_state((state_files or {}).get(m, state_path(m))) | {"machine": m}
+                     for m in machines}
+        refreshing = auto_refresh(snapshots) if args.auto_refresh else set()
+        connect = {m: alias for m, snap in snapshots.items()
+                   if snap.get("connection", "ok") != "ok"
+                   and (alias := connect_alias(m))}
+        print(render(list(snapshots.values()), history_limit=args.history_limit,
+                     refreshing=refreshing, connect=connect,
+                     poll_argv=poll_command()))
         return EXIT_OK
+    if args.append_log:
+        target = Path(os.path.expanduser(args.append_log))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = open(target, "a", encoding="utf-8")
     always_report = not args.changes_only
 
-    payload = watch_many(
-        machines,
-        state_files=state_files,
-        send_notification=not args.no_notify,
-        always_report=always_report,
-        history_limit=args.history_limit,
-    )
+    with poll_lock():
+        payload = watch_many(
+            machines,
+            state_files=state_files,
+            send_notification=not args.no_notify,
+            always_report=always_report,
+            history_limit=args.history_limit,
+        )
 
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
